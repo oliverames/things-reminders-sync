@@ -89,7 +89,7 @@ Capability Host authorized for Reminders; the app needs no Reminders permission 
 ## Things Cloud protocol
 
 Port from the working, live-verified JavaScript client:
-`~/Developer/Projects/things3-mcp-server/src/things-client.js` (read it; do not modify it).
+`~/Developer/Projects/things3-mcp-connector/src/things-client.js` (read it; do not modify it).
 Essentials:
 
 - Base `https://cloud.culturedcode.com`. Headers from `commonHeaders()` in the JS: `Authorization:
