@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// One-time inference of the ownership ledger from the activity log (synthetic data only).
-
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
 private func entry(_ message: String, at date: Date) -> SyncLogEntry { SyncLogEntry(date: date, level: .change, message: message) }
@@ -27,7 +25,7 @@ private func infer(_ log: [SyncLogEntry], links: [LinkRecord], snapshot: ThingsS
     let links = [link("Made from reminder"), link("Made from todo"), link("Paired"), link("No log entry")]
     let log = [
         entry("Created Things to-do \"Made from reminder\" from list \"Alpha\"", at: t0),
-        entry("Created reminder \"made from TODO\" in \"alpha\"", at: t0),            // case-insensitive
+        entry("Created reminder \"made from TODO\" in \"alpha\"", at: t0),
         entry("Linked \"Paired\" in \"Alpha\" with its Things to-do", at: t0),
     ]
     let r = infer(log, links: links)
@@ -44,24 +42,20 @@ private func infer(_ log: [SyncLogEntry], links: [LinkRecord], snapshot: ThingsS
 }
 
 @Test func ambiguousTitlesAreLeftAsOriginals() {
-    // Two links share a title but the log shows one creation: which one is unknown.
     let two = infer([entry("Created reminder \"Dup\" in \"Alpha\"", at: t0)], links: [link("Dup", thing: "ta", reminder: "ra"), link("Dup", thing: "tb", reminder: "rb")])
     #expect(two.store.links.allSatisfy { $0.copySide == nil })
-    // Mixed history for two links: undecidable.
     let mixed = infer([entry("Created reminder \"Dup\" in \"Alpha\"", at: t0), entry("Created Things to-do \"Dup\" from list \"Alpha\"", at: t0)],
                       links: [link("Dup", thing: "ta", reminder: "ra"), link("Dup", thing: "tb", reminder: "rb")])
     #expect(mixed.store.links.allSatisfy { $0.copySide == nil })
 }
 
 @Test func theSnapshotBreaksTiesAndRejectsLookalikes() {
-    // One link, created-reminder at t0 and created-todo at t0+1h: the to-do's creation date says which event is its own.
     let log = [entry("Created reminder \"X\" in \"Alpha\"", at: t0), entry("Created Things to-do \"X\" from list \"Alpha\"", at: t0.addingTimeInterval(3600))]
     var snap = ThingsSnapshot()
-    snap.tasks["t-X"] = ThingsTask(id: "t-X", title: "X", creationDate: t0.addingTimeInterval(-86400))   // existed long before: not created by the app
+    snap.tasks["t-X"] = ThingsTask(id: "t-X", title: "X", creationDate: t0.addingTimeInterval(-86400))
     #expect(infer(log, links: [link("X")], snapshot: snap).store.links[0].copySide == .reminders)
-    snap.tasks["t-X"]?.creationDate = t0.addingTimeInterval(3600)                                       // born with the second entry
+    snap.tasks["t-X"]?.creationDate = t0.addingTimeInterval(3600)
     #expect(infer(log, links: [link("X")], snapshot: snap).store.links[0].copySide == .things)
-    // A single "created to-do" entry whose title match is a to-do that predates it: not a copy.
     let single = [entry("Created Things to-do \"X\" from list \"Alpha\"", at: t0)]
     snap.tasks["t-X"]?.creationDate = t0.addingTimeInterval(-86400)
     #expect(infer(single, links: [link("X")], snapshot: snap).store.links[0].copySide == nil)
@@ -70,9 +64,9 @@ private func infer(_ log: [SyncLogEntry], links: [LinkRecord], snapshot: ThingsS
 @Test func completedCopiesAreThoseCompletedBeforeTheAppMadeThem() {
     let doneBefore = t0.addingTimeInterval(-86400), doneAfter = t0.addingTimeInterval(3600)
     var snap = ThingsSnapshot()
-    snap.tasks["t-A"] = ThingsTask(id: "t-A", title: "A", status: .completed, stopDate: doneBefore)   // Things copy completed earlier
-    snap.tasks["t-B"] = ThingsTask(id: "t-B", title: "B", status: .completed, stopDate: doneAfter)    // finished after creation
-    snap.tasks["t-C"] = ThingsTask(id: "t-C", title: "C", status: .completed, stopDate: nil)          // no time: cannot tell
+    snap.tasks["t-A"] = ThingsTask(id: "t-A", title: "A", status: .completed, stopDate: doneBefore)
+    snap.tasks["t-B"] = ThingsTask(id: "t-B", title: "B", status: .completed, stopDate: doneAfter)
+    snap.tasks["t-C"] = ThingsTask(id: "t-C", title: "C", status: .completed, stopDate: nil)
     snap.tasks["t-D"] = ThingsTask(id: "t-D", title: "D", status: .completed, stopDate: doneBefore)
     let reminders = [ReminderItem(id: "r-D", externalId: "x-r-D", listId: "L1", title: "D", completed: true, completionDate: doneBefore)]
     let log = ["A", "B", "C"].map { entry("Created Things to-do \"\($0)\" from list \"Alpha\"", at: t0) }
@@ -104,27 +98,23 @@ private func infer(_ log: [SyncLogEntry], links: [LinkRecord], snapshot: ThingsS
 
 @Test func sameTitledContainersAreRecordedOnlyWhenEmptyOrReferenced() {
     let log = [entry("Created Things project \"Gamma\" for list \"Alpha\"", at: t0)]
-    // Both candidates look right by time. One holds a to-do: only the empty one is recorded.
     var snap = ThingsSnapshot()
     snap.tasks["P1"] = ThingsTask(id: "P1", kind: .project, title: "Gamma", creationDate: t0)
     snap.tasks["P2"] = ThingsTask(id: "P2", kind: .project, title: "Gamma", creationDate: t0)
     snap.tasks["t"] = ThingsTask(id: "t", title: "x", projectId: "P1")
     #expect(infer(log, links: [], snapshot: snap).store.ownedThings.map(\.id) == ["P2"])
-    // Both empty, none referenced: unsure, so nothing.
     snap.tasks["t"] = nil
     #expect(infer(log, links: [], snapshot: snap).store.ownedThings.isEmpty)
-    // Both non-empty, one referenced by the config: that one.
     snap.tasks["t1"] = ThingsTask(id: "t1", title: "x", projectId: "P1")
     snap.tasks["t2"] = ThingsTask(id: "t2", title: "y", projectId: "P2")
     var c = defaultConfig(); c.mappings[0].targetId = "P2"
     #expect(infer(log, links: [], snapshot: snap, config: c).store.ownedThings.map(\.id) == ["P2"])
-    // Both non-empty, none referenced: nothing.
     #expect(infer(log, links: [], snapshot: snap).store.ownedThings.isEmpty)
 }
 
 @Test func aSameTitledContainerCreatedAtAnotherTimeIsNotRecorded() {
     var snap = ThingsSnapshot()
-    snap.tasks["P1"] = ThingsTask(id: "P1", kind: .project, title: "Gamma", creationDate: t0.addingTimeInterval(-86400 * 30))   // the user's
+    snap.tasks["P1"] = ThingsTask(id: "P1", kind: .project, title: "Gamma", creationDate: t0.addingTimeInterval(-86400 * 30))
     let r = infer([entry("Created Things project \"Gamma\" for list \"Alpha\"", at: t0)], links: [], snapshot: snap)
     #expect(r.store.ownedThings.isEmpty)
 }
@@ -154,13 +144,11 @@ private func infer(_ log: [SyncLogEntry], links: [LinkRecord], snapshot: ThingsS
     await w.things.add(projectTask("PX"))
     await w.reminders.add(reminder("r1", "L1", "Old copy"))
     try await w.sync()
-    // Simulate a link made before this version: no copy side recorded.
     w.links.links[0].copySide = nil
     let log = [entry("Created Things to-do \"Old copy\" from list \"Alpha\"", at: Date())]
     let engine = SyncEngine(things: w.things, reminders: w.reminders)
     let r = try await engine.sync(config: w.config, links: w.links, scope: .full, backfillLog: log)
     #expect(r.links.links[0].copySide == .things && r.links.ledgerBackfilled)
-    // A targeted pass does not backfill, and without a log nothing is marked done.
     let t = try await engine.sync(config: w.config, links: w.links, scope: .targeted(thingsIds: [], remindersChanged: true), backfillLog: log)
     #expect(t.links.ledgerBackfilled == false && t.links.links[0].copySide == nil)
     let n = try await engine.sync(config: w.config, links: w.links, scope: .full)

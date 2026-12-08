@@ -31,7 +31,6 @@ enum ThingsDates {
         return date.timeIntervalSince1970
     }
 
-    /// Unix seconds -> `YYYY-MM-DD` in UTC.
     static func day(fromTimestamp ts: Double) -> String {
         format(Date(timeIntervalSince1970: ts), in: TimeZone(identifier: "UTC")!)
     }
@@ -74,7 +73,6 @@ enum ThingsChanges {
         return ["st": .number(when.day > today ? 2 : 1), "sb": 0, "sr": .number(ts), "tir": .number(ts), "ato": ato]
     }
 
-    /// Scheduling keys for an UPDATE of an existing to-do: only what the new "When" changes.
     /// - Same day, another time: `ato` alone. The start state is untouched, so a to-do stays in This Evening.
     /// - Another day, or no day: `st`, `sr`, `tir`, `ato`; and `sb 0` only when the to-do is in This Evening now
     ///   (This Evening belongs to today's date, so it ends when the day changes). `sb` is never written otherwise.
@@ -91,18 +89,15 @@ enum ThingsChanges {
     /// Someday with no date, as the JavaScript client writes `when: "someday"`: `st` 2 with `sr` and `tir` null.
     static let somedayScheduling: [String: JSONValue] = ["st": 2, "sb": 0, "sr": nil, "tir": nil, "ato": nil]
 
-    /// Container keys for a placement. A to-do in a project carries no area.
     static func containers(_ placement: ThingsPlacement) -> [String: JSONValue] {
         switch placement {
         case .inbox: return ["pr": [], "agr": [], "ar": []]
         case let .project(id): return ["pr": idArray([id]), "agr": [], "ar": []]
         case let .area(id): return ["pr": [], "agr": [], "ar": idArray([id])]
-        // A to-do in a heading belongs to its project through the heading.
         case let .heading(id): return ["pr": [], "agr": idArray([id]), "ar": []]
         }
     }
 
-    /// Full `Task6` create payload with every key the Mac app writes.
     static func taskCreate(title: String, notes: String, type: Int, scheduling: [String: JSONValue],
                            containers: [String: JSONValue], tags: [String], completed: Bool,
                            completionDate: Date?, now: Date, extra: [String: JSONValue] = [:]) -> ThingsChange {
@@ -116,7 +111,6 @@ enum ThingsChanges {
             "tt": .string(title), "nt": noteObject(notes), "tp": .number(Double(type)),
             "ss": completed ? 3 : 0, "sp": number(sp), "tr": false,
             "dd": nil, "tg": idArray(tags), "ix": 0, "ti": 0, "cd": .number(nowTs), "md": .number(nowTs),
-            // Defaults Things writes on every new task.
             "dds": nil, "rt": [], "rmd": nil, "dl": [], "icp": false, "do": 0, "lai": nil, "lt": false,
             "icc": 0, "icsd": nil, "rp": nil, "acrd": nil, "rr": nil, "xx": emptyXX,
         ]
@@ -140,15 +134,9 @@ enum ThingsChanges {
         return ["st": 2, "sb": 0, "sr": nil, "tir": .number(ts), "icsd": .number(ts), "ato": ato]
     }
 
-    /// A checklist item of a template being stopped: its id, the id of its copy, and what the copy carries over.
     struct StopChecklistItem { var id: String; var newId: String; var title: String; var status: Int; var stopDate: Double? }
 
-    /// The entries Things 3.24.2 wrote for Items > Repeat > Stop (docs/RECURRENCE.md), as one change map: a plain
-    /// to-do for the template's next day (`sr` = `tir` = that day, `st` 2, `lt` true, `md` null), `rt []` and nothing
-    /// else on each open occurrence, and a tombstone for the template. Title, notes, tags and container are the
-    /// template's. Each checklist item of the template (`checklist`, in order) is created again for the new to-do
-    /// (`lt` true, `md` null, `cd` the new to-do's, `ix` 0, 1, ..., `ss` and `sp` the item's own) and the template's
-    /// own item is tombstoned.
+    /// The entries Things 3.24.2 wrote for Items > Repeat > Stop, as one change map.
     static func stopRepeating(templateId: String, template: ThingsTask, tags: [String], openOccurrences: [String],
                               checklist: [StopChecklistItem] = [], newId: String, now: Date) throws -> ThingsChangeMap {
         guard let day = template.nextDay else {

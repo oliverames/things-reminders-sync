@@ -4,7 +4,6 @@ import Testing
 
 // MARK: - Fakes
 
-/// In-memory stand-in for RemCTL. Rows are what `get_reminder` and the export return.
 actor FakeRemCTL: RemCTLTransport {
     var lists: [JSONValue] = [FakeRemCTL.list(1, "Work"), FakeRemCTL.list(2, "Home")]
     var rows: [Int: JSONValue] = [:]
@@ -12,12 +11,9 @@ actor FakeRemCTL: RemCTLTransport {
     private(set) var exportCount = 0
     var failLists: RemCTLError?
     private var nextId = 100
-    /// Sections per list id, as `get_list` reports them.
     var listSections: [Int: [String]] = [:]
     private(set) var cliCalls: [[String]] = []
     var failShow = false
-    /// How many `get_reminder` calls after an `update_reminder` still return the row as it was before the update
-    /// (private ReminderKit writes land a moment after the call returns).
     var staleReads = 0
     private var beforeUpdate: [Int: JSONValue] = [:]
     func setStaleReads(_ n: Int) { staleReads = n }
@@ -30,7 +26,6 @@ actor FakeRemCTL: RemCTLTransport {
     func setSections(_ list: Int, _ names: [String]) { listSections[list] = names }
     func setFailShow(_ v: Bool) { failShow = v }
 
-    /// Applies the section arguments of `create_reminder` / `update_reminder` to a row.
     private func applySection(_ id: Int, _ arguments: [String: JSONValue], list: Int?) {
         let listId = list ?? lists.first { $0["title"]?.string == rows[id]?["list"]?.string }?["id"]?.int ?? 0
         if let name = arguments["new_section"]?.string {
@@ -52,13 +47,11 @@ actor FakeRemCTL: RemCTLTransport {
     }
 
     func put(_ row: JSONValue) { rows[row["id"]!.int!] = row }
-    /// The list id of rows whose list title is shared by several lists (a real row only carries the title).
     private var rowLists: [Int: Int] = [:]
     func put(_ row: JSONValue, listId: Int) { put(row); rowLists[row["id"]!.int!] = listId }
     private func listId(ofRow id: Int) -> Int? {
         rowLists[id] ?? lists.first { $0["title"]?.string == rows[id]?["list"]?.string }?["id"]?.int
     }
-    /// Scripted lost answers: the next call of the tool throws `.uncertain`, after doing the write when `lands`.
     private var uncertain: [String: Bool] = [:]
     func loseAnswer(of tool: String, lands: Bool) { uncertain[tool] = lands }
     var failGetReminder = false
@@ -104,7 +97,7 @@ actor FakeRemCTL: RemCTLTransport {
             if arguments["private"] == true {
                 if let u = arguments["url"] { edit(id, "url", u) }
                 if let f = arguments["flagged"] { edit(id, "flagged", f) }
-                if let tags = arguments["set_tags"]?.string { edit(id, "tags", .array(tags.split(separator: ",").map { .string(String($0.filter { !$0.isWhitespace })) })) }   // Reminders stores a tag without whitespace
+                if let tags = arguments["set_tags"]?.string { edit(id, "tags", .array(tags.split(separator: ",").map { .string(String($0.filter { !$0.isWhitespace })) })) }
                 if arguments["clear_tags"] == true { edit(id, "tags", []) }
                 for title in arguments["subtasks"]?.array?.compactMap(\.string) ?? [] {
                     nextId += 1
@@ -142,14 +135,12 @@ actor FakeRemCTL: RemCTLTransport {
     func runCLI(_ arguments: [String]) async throws -> JSONValue {
         cliCalls.append(arguments)
         if arguments.first == "show" {
-            // ["show", "--list-id", id, "--completed", "--json"]: rows of one list, with their sections.
             if failShow { throw RemCTLError.tool("show failed") }
             guard arguments.count == 5, let id = Int(arguments[2]),
                   lists.contains(where: { $0["id"]?.int == id }) else { throw RemCTLError.tool("unexpected cli \(arguments)") }
             return .array(rows.keys.sorted().filter { listId(ofRow: $0) == id }.compactMap { rows[$0] })
         }
         if arguments.first == "section-delete" {
-            // ["section-delete", NAME, "--list-id", id, "--force", "--private", "--json"]
             guard arguments.count == 7, let id = Int(arguments[3]), arguments[4...] == ["--force", "--private", "--json"] else {
                 throw RemCTLError.tool("unexpected cli \(arguments)")
             }
@@ -158,7 +149,6 @@ actor FakeRemCTL: RemCTLTransport {
             return ["status": "deleted"]
         }
         if arguments == ["sections", "--json"] {
-            // Like the real command: list title -> section names (strings), only for lists that have sections.
             var byList: [String: [JSONValue]] = [:]
             for row in rows.values {
                 if let list = row["list"]?.string, let name = row["section"]?.string, !name.isEmpty {
@@ -167,7 +157,6 @@ actor FakeRemCTL: RemCTLTransport {
             }
             return .object(byList.mapValues { .array($0) })
         }
-        // ["export", "--list-id", id, "--json"]: the rows of one list, which is how a shared list title is told apart.
         var only: Int?
         if arguments.count == 4, arguments[0] == "export", arguments[1] == "--list-id", arguments[3] == "--json", let id = Int(arguments[2]) {
             if failListExport { throw RemCTLError.tool("export failed") }
@@ -176,7 +165,6 @@ actor FakeRemCTL: RemCTLTransport {
             guard arguments == ["export", "--json"] else { throw RemCTLError.tool("unexpected cli \(arguments)") }
             exportCount += 1
         }
-        // Like the real export, rows carry no `section`.
         return .array(rows.keys.sorted().filter { only == nil || listId(ofRow: $0) == only }.map { key in
             guard case .object(var o) = rows[key]! else { return rows[key]! }
             o["section"] = nil
@@ -230,7 +218,6 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(items[3].isRepeating && !items[0].isRepeating)
         #expect(items.allSatisfy { $0.listId == "1" && $0.lastModified != nil })
         #expect(items[0].externalId == "x-apple-reminderkit://1")
-        // One export call serves any number of lists.
         #expect(try await backend.reminders(inLists: ["1", "2"]).count == 5)
     }
 
@@ -241,8 +228,6 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(lists == [ReminderList(id: "1", title: "Work", colorHex: "#FF9500", allowsModifications: true)])
     }
 
-    /// H2: a second list with the same title used to make every reminder of both lists vanish from the read, which
-    /// the engine then took for deletions. Rows are placed by list id instead.
     @Test func listsSharingATitleAreReadByListId() async throws {
         let fake = FakeRemCTL()
         await fake.setLists([FakeRemCTL.list(1, "Same"), FakeRemCTL.list(2, "Same"), FakeRemCTL.list(3, "Solo")])
@@ -254,12 +239,10 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(items.map(\.title) == ["Mine", "Fine", "Theirs"])
         #expect(items.map(\.listId) == ["1", "3", "2"])
         #expect(try await backend.reminders(inLists: ["1"]).map(\.title) == ["Mine"])
-        // A write on a reminder in such a list still knows its list afterwards.
         let renamed = try await backend.update(id: "1", patch: ReminderPatch(title: "Mine too"))
         #expect(renamed.listId == "1" && renamed.title == "Mine too")
     }
 
-    /// H2: when the rows of a shared title cannot be placed, the read fails. It never returns the list as empty.
     @Test func aSharedTitleThatCannotBeResolvedFailsTheRead() async throws {
         let fake = FakeRemCTL()
         await fake.setLists([FakeRemCTL.list(1, "Same"), FakeRemCTL.list(2, "Same")])
@@ -281,7 +264,6 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(items[2].due == DueDate(day: "2026-11-12", minutes: 10 * 60))
     }
 
-    /// M7: reading one list must not re-stamp the sectioned reminders of another section-mirroring list.
     @Test func readingOneListLeavesOtherSectionedListsStampsAlone() async throws {
         let fake = FakeRemCTL()
         await fake.put(FakeRemCTL.row(1, "In A", list: "Work", ["section": "Alpha"]))
@@ -291,7 +273,7 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         await backend.setSectionLists(["1", "2"])
         let first = try await backend.reminders(inLists: ["1", "2"]).first { $0.id == "2" }
         clock.advance(500)
-        _ = try await backend.reminders(inLists: ["1"])   // a verification re-read of list 1 only
+        _ = try await backend.reminders(inLists: ["1"])
         clock.advance(500)
         let again = try await backend.reminders(inLists: ["1", "2"]).first { $0.id == "2" }
         #expect(first?.lastModified != nil && again?.lastModified == first?.lastModified)
@@ -382,7 +364,6 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(args["due"] == "clear" && args["alarm"] == nil)   // RemCTL clears an alarm at the old due time itself
     }
 
-    /// M4: a due write never names the alarms of a reminder that has some, so a custom alert survives it.
     @Test func dueWritesLeaveExistingAlarmsAlone() async throws {
         let fake = FakeRemCTL()
         await fake.put(FakeRemCTL.row(5, "X", ["dueDate": "2026-11-13T00:00:00", "allDay": true,
@@ -396,7 +377,6 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(calls.allSatisfy { $0["alarm"] == nil })
     }
 
-    /// H4: once `create_reminder` returned an id, a failing follow-up step must still hand the reminder back.
     @Test func aCreateWhoseReadBackFailsStillReturnsTheReminder() async throws {
         let fake = FakeRemCTL()
         let backend = makeBackend(fake)
@@ -407,10 +387,9 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(await fake.calls("create_reminder").count == 1)
     }
 
-    /// H3: a create whose answer is lost is looked up, not sent again.
     @Test func aCreateWithALostAnswerIsFoundNotRepeated() async throws {
         let fake = FakeRemCTL()
-        await fake.put(FakeRemCTL.row(7, "Call plumber", list: "Home"))   // an older reminder with the same title
+        await fake.put(FakeRemCTL.row(7, "Call plumber", list: "Home"))
         let backend = makeBackend(fake)
         _ = try await backend.reminders(inLists: ["1", "2"])
         await fake.loseAnswer(of: "create_reminder", lands: true)
@@ -422,10 +401,9 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         await #expect(throws: RemCTLError.self) {
             try await backend.create(title: "Other", notes: "", due: nil, completed: false, completionDate: nil, listId: "2", section: nil)
         }
-        #expect(await fake.calls("create_reminder").count == 2)   // still not sent a second time
+        #expect(await fake.calls("create_reminder").count == 2)
     }
 
-    /// H3: an unconfirmed completion is checked by re-reading and never sent twice (a repeating reminder would skip an occurrence).
     @Test func aCompletionWithALostAnswerIsCheckedNotRepeated() async throws {
         let fake = FakeRemCTL()
         await fake.put(FakeRemCTL.row(5, "X"))
@@ -438,7 +416,6 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(await fake.calls("set_completion").count == 2)
     }
 
-    /// H3: an unconfirmed update is accepted when the re-read shows it, and is an error (retried next pass) when not.
     @Test func anUpdateWithALostAnswerIsCheckedNotRepeated() async throws {
         let fake = FakeRemCTL()
         await fake.put(FakeRemCTL.row(5, "X"))
@@ -447,7 +424,6 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(try await backend.update(id: "5", patch: ReminderPatch(title: "Y")).title == "Y")
         await fake.loseAnswer(of: "update_reminder", lands: false)
         await #expect(throws: RemCTLError.self) { try await backend.update(id: "5", patch: ReminderPatch(title: "Z")) }
-        // Subtasks would be added twice by a resend, so that write is never assumed either way.
         await fake.loseAnswer(of: "update_reminder", lands: true)
         await #expect(throws: RemCTLError.self) { try await backend.update(id: "5", patch: ReminderPatch(addSubtasks: ["a"])) }
         #expect(await fake.calls("update_reminder").count == 3)
@@ -486,7 +462,7 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         #expect(calls[0]["completion_date"] == "2026-11-09T10:30:00" && calls[0]["completed"] == true)
         #expect(calls[1]["completion_date"] == nil && calls[1]["completed"] == true)
         #expect(calls[2]["completed"] == false && calls[2]["completion_date"] == nil)
-        #expect(await fake.calls("update_reminder").isEmpty)   // completion alone is not an update_reminder call
+        #expect(await fake.calls("update_reminder").isEmpty)
     }
 
     @Test func deleteIgnoresMissing() async throws {
@@ -502,7 +478,6 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
 // MARK: - Change polling
 
 @Suite struct RemCTLChangesTests {
-    /// Waits until the fake has served `count` more exports than it had.
     private func polls(_ fake: FakeRemCTL, _ count: Int) async {
         let target = await fake.exportCount + count
         for _ in 0..<500 where await fake.exportCount < target { try? await Task.sleep(for: .milliseconds(10)) }
@@ -522,7 +497,7 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         defer { consumer.cancel() }
 
         await polls(fake, 3)
-        #expect(await counter.value == 0)   // the first poll is a baseline
+        #expect(await counter.value == 0)
         await fake.edit(2, "title", "Ignored, edited")
         await polls(fake, 3)
         #expect(await counter.value == 0)
@@ -530,7 +505,7 @@ func makeBackend(_ fake: FakeRemCTL, dir: URL = tempDir(), clock: Clock = Clock(
         await polls(fake, 3)
         #expect(await counter.value == 1)
         await polls(fake, 3)
-        #expect(await counter.value == 1)   // no further yields while nothing changes
+        #expect(await counter.value == 1)
     }
 
     @Test func pollStopsWhenStreamEnds() async throws {
@@ -563,7 +538,7 @@ final class FakeLink: RemCTLLink, @unchecked Sendable {
 
     func write(_ line: String) throws {
         guard let message = try? JSONValue.parse(Data(line.utf8)), let method = message["method"]?.string else { return }
-        guard let id = message["id"] else { return }   // notifications get no reply
+        guard let id = message["id"] else { return }
         switch method {
         case "initialize":
             reply(id, ["serverInfo": ["name": "remctl", "version": "9.9"]])
@@ -604,7 +579,7 @@ final class LinkFactory: @unchecked Sendable {
         let result = try await transport.callTool("lists", arguments: [:])
         #expect(result["tool"] == "lists")
         _ = try await transport.callTool("lists", arguments: [:])
-        #expect(factory.made == 1)   // one process, initialized once
+        #expect(factory.made == 1)
         #expect(await transport.serverVersion == "9.9")
     }
 
@@ -628,7 +603,6 @@ final class LinkFactory: @unchecked Sendable {
         #expect(hopeless.made == 2)
     }
 
-    /// H3: a write that was sent and got no answer is not sent again; it surfaces as `.uncertain`.
     @Test func aWriteThatGotNoAnswerIsNotSentAgain() async throws {
         let silent = LinkFactory([.silentOnToolCall, .normal])
         let transport = MCPTransport(timeout: .milliseconds(100)) { silent.next() }
@@ -638,13 +612,12 @@ final class LinkFactory: @unchecked Sendable {
         } catch let error as RemCTLError {
             #expect(error.kind == .uncertain)
         }
-        #expect(silent.made == 1)   // no second process was started to repeat the call
+        #expect(silent.made == 1)
 
         let dying = LinkFactory([.eofOnToolCall, .normal])
         let second = MCPTransport { dying.next() }
         await #expect(throws: RemCTLError.self) { try await second.callTool("set_completion", arguments: [:]) }
         #expect(dying.made == 1)
-        // The session recovers for the next call.
         #expect(try await second.callTool("lists", arguments: [:])["tool"] == "lists")
     }
 

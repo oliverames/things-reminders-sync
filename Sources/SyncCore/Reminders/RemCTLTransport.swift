@@ -1,21 +1,12 @@
 import Foundation
 
-// Transport layer for the RemCTL Reminders backend. Two seams keep tests off the real `remctl`:
-//  - `RemCTLTransport`: what `RemCTLReminders` needs (tool calls, one-shot CLI runs, version).
-//  - `RemCTLLink`: one live `remctl mcp serve` session (write a line, read lines). `MCPTransport`
-//    owns the JSON-RPC protocol, serialization, timeouts, and restart on top of it.
-
 struct RemCTLError: LocalizedError, Sendable, Equatable {
     enum Kind: Sendable, Equatable {
-        /// The executable is missing.
         case notInstalled
-        /// The process died, hung, or the pipe broke before a request was sent, or while a read was waiting.
-        /// Such a call is retried once with a fresh process.
         case transport
         /// A write was sent and no answer came back (timeout, or the process died). The write may have landed, so it
         /// is never sent again; the caller re-reads and checks.
         case uncertain
-        /// RemCTL answered with an error (tool `isError`, JSON-RPC error, bad output). Never retried.
         case tool
     }
     var kind: Kind
@@ -31,14 +22,11 @@ struct RemCTLError: LocalizedError, Sendable, Equatable {
 }
 
 protocol RemCTLTransport: Sendable {
-    /// Calls an MCP tool and returns its payload (`structuredContent`, else the JSON text of `content[0]`).
     func callTool(_ name: String, arguments: [String: JSONValue]) async throws -> JSONValue
     /// Runs `remctl <arguments>` as a one-shot process and returns its parsed JSON stdout. Used for the full
     /// export, because MCP tool results are capped (a ~170 KB budget cuts `export` to a fraction of the rows).
     func runCLI(_ arguments: [String]) async throws -> JSONValue
-    /// `serverInfo.version` from the last MCP handshake.
     func serverVersion() async -> String?
-    /// Changes the executable (nil = search the default locations) and drops the running session.
     func setExecutablePath(_ path: String?) async
 }
 
@@ -59,7 +47,6 @@ enum RemCTLLocator {
 // MARK: - Live link: one `remctl mcp serve` child process
 
 protocol RemCTLLink: Sendable {
-    /// Stdout lines. Finishes at EOF (process exit).
     var lines: AsyncStream<String> { get }
     func write(_ line: String) throws
     func close()
@@ -115,8 +102,7 @@ final class ProcessLink: RemCTLLink, @unchecked Sendable {
 // MARK: - One-shot CLI runs
 
 enum RemCTLProcess {
-    /// Runs the executable to completion off the calling thread. Stdout is read concurrently with stderr
-    /// (never leave a pipe undrained) and the process is killed after `timeout` seconds.
+    /// Stdout is read concurrently with stderr so neither pipe fills and blocks the process.
     static func run(executable: String, arguments: [String], timeout: TimeInterval) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
@@ -170,12 +156,7 @@ private final class LockedData: @unchecked Sendable {
 
 // MARK: - JSON-RPC over a link
 
-/// MCP client for `remctl mcp serve`: lazy start, one handshake per process, requests serialized, responses
-/// routed by id, a timeout per request, and one restart when the process dies or hangs. Only calls that are safe
-/// to repeat are sent again after the restart: reads, and calls that failed before their request line was written.
-/// A write that was sent and got no answer throws `.uncertain` instead (it may have landed).
 actor MCPTransport {
-    /// Tools that only read, so sending them twice is harmless.
     static let readOnlyTools: Set<String> = ["lists", "get_reminder", "get_list"]
 
     private let connect: @Sendable () throws -> any RemCTLLink
@@ -188,7 +169,6 @@ actor MCPTransport {
     private var version: String?
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
-    /// True once the current tool call's request line went out (from then on a write may have landed).
     private var toolRequestWritten = false
 
     init(timeout: Duration = .seconds(30), connect: @escaping @Sendable () throws -> any RemCTLLink) {
@@ -222,7 +202,6 @@ actor MCPTransport {
         throw failure
     }
 
-    /// Drops the running process; the next call starts a fresh one.
     func reset() { teardown() }
 
     // MARK: Serialization
@@ -322,7 +301,6 @@ actor MCPTransport {
         }
     }
 
-    /// Unwraps a `tools/call` result: error results throw, otherwise `structuredContent` or the parsed text.
     static func payload(of result: JSONValue) throws -> JSONValue {
         let text = result["content"]?.array?.first?["text"]?.string
         if result["isError"]?.flag == true {
@@ -348,7 +326,6 @@ final class LockedPath: @unchecked Sendable {
     var value: String? { get { lock.lock(); defer { lock.unlock() }; return path } set { lock.lock(); path = newValue; lock.unlock() } }
 }
 
-/// The production transport: an `MCPTransport` over `remctl mcp serve`, plus one-shot CLI runs.
 final class LiveRemCTLTransport: RemCTLTransport {
     private let explicitPath: LockedPath
     private let mcp: MCPTransport

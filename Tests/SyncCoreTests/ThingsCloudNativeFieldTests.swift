@@ -14,14 +14,13 @@ import Testing
         let a = try await client.createTodo(ThingsTodoDraft(title: "pay", deadline: "2026-11-20"))
         let pa = try #require(try cloud.commitBody(0)[a]?["p"]?.object)
         #expect(pa["dd"] == .number(day(2026, 11, 20)))
-        #expect(pa["st"] == 0 && pa["sb"] == 0 && pa["sr"] == .null && pa["tir"] == .null)   // the When is untouched
+        #expect(pa["st"] == 0 && pa["sb"] == 0 && pa["sr"] == .null && pa["tir"] == .null)
 
         let b = try await client.createTodo(ThingsTodoDraft(title: "call", when: DueDate(day: "2026-11-09", minutes: 20 * 60), evening: true))
         let pb = try #require(try cloud.commitBody(1)[b]?["p"]?.object)
         #expect(pb["st"] == 1 && pb["sb"] == 1 && pb["sr"] == .number(today) && pb["tir"] == .number(today))
         #expect(pb["ato"] == 72000 && pb["dd"] == .null)
 
-        // This Evening belongs to today: any other day is refused before anything is sent.
         await #expect(throws: ThingsCloudError.self) {
             _ = try await client.createTodo(ThingsTodoDraft(title: "x", when: DueDate(day: "2026-11-10", minutes: 1200), evening: true))
         }
@@ -52,7 +51,6 @@ import Testing
         #expect(Set(evening.keys) == ["st", "sb", "sr", "tir", "md"])
         #expect(evening["st"] == 1 && evening["sb"] == 1 && evening["sr"] == .number(today) && evening["tir"] == .number(today))
 
-        // A to-do moved to today in the same patch.
         let moved = try await patch(later, ThingsTodoPatch(when: .some(DueDate(day: "2026-11-09", minutes: 19 * 60)), evening: true))
         #expect(moved["st"] == 1 && moved["sb"] == 1 && moved["sr"] == .number(today) && moved["tir"] == .number(today) && moved["ato"] == 68400)
 
@@ -65,7 +63,6 @@ import Testing
             try await client.updateTodo(id: other, patch: ThingsTodoPatch(when: .some(DueDate(day: "2026-11-10")), evening: true))
         }
         #expect(cloud.commits.count == before)
-        // `evening: false` writes nothing of its own.
         let off = try await patch(onToday, ThingsTodoPatch(title: "t", evening: false))
         #expect(Set(off.keys) == ["tt", "md"])
     }

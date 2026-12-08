@@ -13,7 +13,6 @@ import Testing
         let p = try #require(change["p"]?.object)
         #expect(p["tt"] == "Groceries" && p["tp"] == 2)
         #expect(p["pr"] == .array([.string(project)]) && p["agr"] == [] && p["ar"] == [])
-        // Anytime, open, not trashed.
         #expect(p["st"] == 1 && p["sr"] == .null && p["ss"] == 0 && p["tr"] == false)
     }
 
@@ -29,7 +28,6 @@ import Testing
         let p = try #require(try cloud.commitBody()[id]?["p"]?.object)
         #expect(p["agr"] == .array([.string(heading)]) && p["pr"] == [] && p["ar"] == [])
 
-        // Moving an existing to-do into a heading clears project and area; decoding exposes headingId.
         try await client.updateTodo(id: moved, patch: ThingsTodoPatch(placement: .heading(heading)))
         let update = try #require(try cloud.commitBody(cloud.commits.count - 1)[moved]?["p"]?.object)
         #expect(update["agr"] == .array([.string(heading)]) && update["pr"] == [] && update["ar"] == [])

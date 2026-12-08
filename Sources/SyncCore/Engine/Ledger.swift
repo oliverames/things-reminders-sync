@@ -1,15 +1,11 @@
 import Foundation
 
-/// One side of a linked pair.
 public enum Side: String, Codable, Hashable, Sendable { case reminders, things }
 
-/// A Things container the app created itself (ownership ledger). Containers the user made are never recorded,
-/// so they are never removed.
 public struct OwnedThingsContainer: Codable, Hashable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable { case project, area, tag, heading }
     public var id: String
     public var kind: Kind
-    /// `ListMapping.id` (Reminders list id) the container was created for.
     public var mappingId: String
     public var title: String
     public var created: Date
@@ -18,7 +14,6 @@ public struct OwnedThingsContainer: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// A Reminders section the app created (a section name the list did not have when a reminder was written to it).
 public struct OwnedReminderSection: Codable, Hashable, Sendable {
     public var listId: String
     public var name: String
@@ -42,7 +37,6 @@ extension OwnedThingsContainer.Kind {
     }
 }
 
-/// Whether a Things task sits in the mapping's target (the rule the engine uses to scope a list).
 func taskMatches(_ task: ThingsTask, _ m: ListMapping, in snapshot: ThingsSnapshot) -> Bool {
     guard let target = m.targetId else { return false }
     switch m.mode {
@@ -52,8 +46,6 @@ func taskMatches(_ task: ThingsTask, _ m: ListMapping, in snapshot: ThingsSnapsh
         return false
     case .area:
         if task.areaId == target && task.projectId == nil && task.headingId == nil { return true }
-        // `sectionsAsProjects`: a to-do in a project of the area can belong to the list too. Which of those
-        // projects mirror a section is the engine's call (`SyncPass.matches`).
         guard m.sectionsAsProjects, let pid = task.projectId ?? task.headingId.flatMap({ snapshot.tasks[$0]?.projectId }),
               let project = snapshot.tasks[pid] else { return false }
         return project.kind == .project && !project.trashed && project.areaId == target
@@ -63,12 +55,6 @@ func taskMatches(_ task: ThingsTask, _ m: ListMapping, in snapshot: ThingsSnapsh
 }
 
 extension ThingsSnapshot {
-    /// True when nothing is left in the container. `ignoring` lists to-do ids to treat as already gone.
-    /// Projects and headings go to the Trash, so only non-trashed to-dos count: for a project, to-dos (open or done)
-    /// directly in it or under a heading; for a heading, to-dos under it.
-    /// Areas and tags are deleted for good, so what sits in the Things Trash counts too (a project restored later
-    /// would find no area): an area is empty when no to-do or project names it, a tag when no task or area carries
-    /// it and no tag nests under it.
     func isEmpty(_ kind: OwnedThingsContainer.Kind, id: String, ignoring gone: Set<String> = []) -> Bool {
         let live = tasks.values.filter { !$0.trashed && !gone.contains($0.id) }
         switch kind {
@@ -100,13 +86,10 @@ extension ThingsSnapshot {
 }
 
 extension SyncConfig {
-    /// Lists whose Reminders changes start a pass: enabled and not paused.
     var watchedListIds: [String] { mappings.filter { $0.enabled && !$0.paused }.map(\.id) }
-    /// Lists whose sections are read: live lists that mirror sections as headings or as projects of an area.
     var sectionListIds: [String] { mappings.filter { $0.isLive && $0.mirrorsSections }.map(\.id) }
     var pausedListIds: Set<String> { Set(mappings.filter(\.paused).map(\.id)) }
 
-    /// Ids a mapping currently needs: its target, and a heading mapping's project.
     func targetIds(excluding mappingId: String? = nil) -> Set<String> {
         var ids = Set<String>()
         for m in mappings where m.id != mappingId {
@@ -136,8 +119,6 @@ extension ThingsSnapshot {
 }
 
 extension ThingsBackend {
-    /// Projects and headings go to the Trash (never permanently deleted); areas and tags have no Trash and are deleted
-    /// (the backend first takes the area or tag off every task that still names it).
     func removeContainer(_ c: OwnedThingsContainer) async throws {
         switch c.kind {
         case .project, .heading: try await updateTodo(id: c.id, patch: ThingsTodoPatch(trashed: true))

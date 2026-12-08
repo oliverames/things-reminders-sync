@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// Field fidelity, part 1: rich links and Markdown notes (docs/SPEC.md "Field fidelity").
-
 private let early = Date(timeIntervalSince1970: 1_000)
 private let late = Date(timeIntervalSince1970: 9_000_000_000)
 private let link = "https://example.com/a"
@@ -14,7 +12,6 @@ private func world() async -> World {
     return w
 }
 
-/// A linked pair made from a Things to-do, so the stored fingerprint is what the engine wrote and read back.
 private func pairFromThings(_ w: inout World, notes: String) async throws -> (thingsId: String, reminderId: String) {
     await w.things.add(todo("t1", "Task", project: "P1", notes: notes))
     try await w.sync()
@@ -32,7 +29,6 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
         #expect(t.notes == "Worth a look\n\n\(link)")
         let fp = try #require(w.links.links.first).fingerprint
         #expect(fp.url == link && fp.remindersNotes == "Worth a look" && fp.notes == "Worth a look\n\n\(link)")
-        // The echo is a no-op in both directions.
         #expect(try await w.sync().changeCount == 0)
         #expect(try await w.sync(.targeted(thingsIds: ["T1"], remindersChanged: true)).changeCount == 0)
     }
@@ -63,8 +59,8 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
         let (tid, rid) = try await pairFromThings(&w, notes: "Body\n\n\(link)")
         let item = try #require(await w.reminders.item(rid))
         #expect(item.url == link)
-        #expect(item.notes == "Body")   // the link line is not left in the Reminders notes
-        #expect(await w.things.task(tid)?.notes == "Body\n\n\(link)")   // Things keeps its notes
+        #expect(item.notes == "Body")
+        #expect(await w.things.task(tid)?.notes == "Body\n\n\(link)")
         #expect(try await w.sync().changeCount == 0)
     }
 
@@ -103,7 +99,6 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
         #expect(try await w.sync().changeCount == 0)
     }
 
-    // Links saved before field fidelity stored no link at all.
     private func legacyWorld(thingsNotes: String, reminderNotes: String, url: String?) async throws -> World {
         var w = await world()
         await w.things.add(todo("t1", "Task", project: "P1", notes: thingsNotes))
@@ -122,7 +117,7 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
         #expect(r.changeCount == 0)
         #expect(await w.things.updates.isEmpty)
         #expect(await w.reminders.patches.isEmpty)
-        #expect(w.links.links[0].fingerprint.url == link)   // upgraded in place
+        #expect(w.links.links[0].fingerprint.url == link)
     }
 
     @Test func upgradeAppendsAMissingLinkToThingsOnce() async throws {
@@ -136,7 +131,6 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
     }
 
     @Test func upgradeDoesNotRewriteExistingMarkdownOrPlainNotes() async throws {
-        // Legacy links copied Things Markdown verbatim into Reminders: nothing changed since, so nothing is rewritten.
         var w = try await legacyWorld(thingsNotes: "**Bring** the referral", reminderNotes: "**Bring** the referral", url: nil)
         #expect(try await w.sync().changeCount == 0)
         #expect(await w.reminders.item("r1")?.notes == "**Bring** the referral")
@@ -153,7 +147,6 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
         let r1 = try await w.sync()
         #expect(r1.log.contains { $0.level == .warning && $0.message.contains("did not take") })
         #expect(w.links.links[0].fingerprint.notes == before.notes && w.links.links[0].fingerprint.url == nil)
-        // Retried on the next pass, and settled once RemCTL takes it.
         try await w.sync()
         let retried = await w.reminders.patches
         #expect(retried.count == 2 && retried.allSatisfy { $0.patch.url == link })
@@ -195,7 +188,6 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
         try await w.sync()
         #expect(await w.reminders.item(rid)?.notes == "Buy oat milk")
         await w.reminders.clearPatches()
-        // Only the Markdown markers change: the plain text is the same, so Reminders is not touched.
         await w.things.edit(tid) { $0.notes = "Buy **oat** milk"; $0.modificationDate = late }
         let r = try await w.sync()
         #expect(r.updatedInReminders == 0)
@@ -216,8 +208,6 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
         var w = await world()
         let (tid, rid) = try await pairFromThings(&w, notes: "plain")
         await w.reminders.clearPatches()
-        // The user types Markdown-looking characters in Reminders: Things gets them verbatim, and Reminders is not
-        // "corrected" to the rendering of what it just sent.
         await w.reminders.edit(rid) { $0.notes = "*literal* asterisks"; $0.lastModified = late }
         try await w.sync()
         #expect(await w.things.task(tid)?.notes == "*literal* asterisks")
@@ -238,7 +228,6 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
     }
 
     @Test func aRemindersCopyOfThingsMarkdownIsStillRecognisedAfterARelink() async throws {
-        // No stored fingerprint triple (first link by title) and the two notes are renderings of each other: nothing is written.
         var w = await world()
         await w.things.add(todo("t1", "Task", project: "P1", notes: "**Bold** text"))
         await w.reminders.add(reminder("r1", "L1", "Task", notes: "Bold text"))
@@ -258,14 +247,12 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
         try await w.sync()
         let rid = w.links.links[0].reminderId, tid = w.links.links[0].thingsId
         await w.reminders.clearPatches(); await w.things.clearRecords()
-        // Reminders retitles: only the title travels to Things, and nothing at all goes back to Reminders.
         await w.reminders.edit(rid) { $0.title = "New"; $0.lastModified = late }
         try await w.sync()
         let toThings = await w.things.updates
         #expect(toThings.count == 1 && toThings[0].0 == tid)
         #expect(toThings[0].1 == ThingsTodoPatch(title: "New"))
         #expect(await w.reminders.patches.isEmpty)
-        // Things reschedules: only the date travels to Reminders.
         await w.things.clearRecords()
         await w.things.edit(tid) { $0.startDate = day(5); $0.modificationDate = late }
         try await w.sync()
@@ -276,8 +263,6 @@ private func pairFromThings(_ w: inout World, notes: String) async throws -> (th
     }
 
     @Test func remindersOnlyFieldsSurviveEveryRoundTrip() async throws {
-        // Priority, alarms and the like have no Things counterpart: the engine never reads or writes them, so a
-        // title-only change leaves the reminder byte-for-byte as it was.
         var w = await world()
         var r = reminder("r1", "L1", "Title")
         r.url = link

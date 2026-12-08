@@ -1,15 +1,11 @@
 import SwiftUI
 import SyncCore
 
-/// A picker over the existing Things tags. The engine needs the tag to exist, so there is no free text.
 struct TagPicker: View {
     let label: String
-    /// The chosen tag title, or nil for none.
     @Binding var selection: String?
-    /// Titles of the tags Things has.
     let known: [String]
     var noneLabel = "None"
-    /// A tag that cannot be chosen here, shown disabled.
     var excluded: String?
 
     var body: some View {
@@ -25,13 +21,10 @@ struct TagPicker: View {
     }
 }
 
-/// The preferences of one list. It edits the list row's draft, so the row's Save and Revert cover everything here.
 struct ListOptionsSheet: View {
     let listTitle: String
     let mapping: ListMapping
-    /// The saved global settings, for the "Use global setting" choices.
     let config: SyncConfig
-    /// Titles of the tags Things has.
     let tags: [String]
     let edit: ((inout ListMapping) -> Void) -> Void
 
@@ -46,7 +39,6 @@ struct ListOptionsSheet: View {
         Text(text).font(.callout).foregroundStyle(.secondary)
     }
 
-    /// The reason a control is switched off, or its usual help line.
     private func help(_ text: String, unless preference: ListPreference) -> some View {
         help(reason(preference) ?? text)
     }

@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-/// Fake Things Cloud for tests: records requests, serves a scripted history, accepts commits.
 final class FakeThingsCloud: @unchecked Sendable {
     struct Recorded { var method: String; var url: String; var headers: [String: String]; var body: Data? }
 
@@ -12,7 +11,6 @@ final class FakeThingsCloud: @unchecked Sendable {
     var pageCap: Int
     var head: Int
     var commitStatuses: [Int] = []
-    /// Runs when a commit is refused (409/412): what another client committed in between.
     var onRefusedCommit: (() -> Void)?
 
     init(items: [JSONValue] = [], head: Int? = nil, pageCap: Int = .max) {
@@ -65,7 +63,6 @@ func taskItem(_ id: String, _ p: [String: JSONValue] = [:], entity: String = "Ta
     .object([id: .object(["t": .number(Double(t)), "e": .string(entity), "p": .object(p)])])
 }
 
-/// History items for the containers a write refers to (the client refuses references to items that do not exist).
 func projectItem(_ id: String, _ p: [String: JSONValue] = [:]) -> JSONValue { taskItem(id, ["tt": "Project", "tp": 1].merging(p) { $1 }) }
 func headingItem(_ id: String, project: String) -> JSONValue { taskItem(id, ["tt": "Heading", "tp": 2, "pr": .array([.string(project)])]) }
 func tagItem(_ id: String, _ title: String = "Tag") -> JSONValue { taskItem(id, ["tt": .string(title)], entity: "Tag4") }

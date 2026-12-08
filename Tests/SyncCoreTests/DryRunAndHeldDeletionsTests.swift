@@ -5,8 +5,6 @@ import Testing
 // MARK: - Dry run
 
 @Suite struct DryRunTests {
-    /// Area mode with sections as projects, through the real RemCTL backend on a fake transport: "A" and "B" sit in
-    /// section "Alpha" and their to-dos in project "Alpha". Returns the state the app's passes left behind.
     private func settled(_ fake: FakeRemCTL, _ things: FakeThings, dir: URL) async throws -> (SyncConfig, LinkStore) {
         await fake.put(FakeRemCTL.row(1, "A", ["section": "Alpha"]))
         await fake.put(FakeRemCTL.row(2, "B", ["section": "Alpha"]))
@@ -17,7 +15,7 @@ import Testing
                                                        sectionsAsProjects: true)])
         var links = LinkStore()
         let app = makeBackend(fake, dir: dir)
-        await app.apply(config)   // what SyncCoordinator.applyRemindersConfig does
+        await app.apply(config)
         var last = SyncReport(config: config, links: links)
         for _ in 0..<3 {
             last = try await SyncEngine(things: things, reminders: app).sync(config: config, links: links, scope: .full)
@@ -34,7 +32,6 @@ import Testing
         let stateBefore = try Data(contentsOf: stateFile)
         let thingsWrites = await things.updates.count + things.created.count
 
-        // A fresh backend nobody configured, as trs-admin builds it: the wrapper must set it up like the app does.
         let dry = RemCTLReminders(transport: fake, stateDirectory: dir, savesObservedState: false)
         let result = try await DryRun.run(config: config, links: links, things: things, reminders: dry)
 
@@ -46,8 +43,6 @@ import Testing
         #expect(await things.updates.count + things.created.count == thingsWrites)
     }
 
-    /// The fault this guards: the same pass over a backend that reads no sections plans to pull the to-dos out of
-    /// their projects.
     @Test func withoutTheSectionSetupThePlanIsNotEmpty() async throws {
         let fake = FakeRemCTL(), things = FakeThings(), dir = tempDir()
         let (config, links) = try await settled(fake, things, dir: dir)
@@ -65,7 +60,7 @@ import Testing
         let result = try await DryRun.run(config: w.config, links: w.links, things: w.things, reminders: w.reminders)
         #expect(result.writes.count == 1 && result.writes[0].hasPrefix("THINGS  create to-do \"Buy milk\""))
         #expect(await w.things.created.isEmpty)
-        #expect(try await w.sync().createdInThings == 1)   // the real pass does what the plan said
+        #expect(try await w.sync().createdInThings == 1)
     }
 }
 
@@ -76,11 +71,11 @@ private func twoListWorld() async throws -> World {
         ListMapping(id: "L1", listTitle: "Family", mode: .project, targetId: "P1", targetTitle: "Family"),
         ListMapping(id: "L2", listTitle: "Chores", mode: .project, targetId: "P2", targetTitle: "Chores")])
     await w.things.add(projectTask("P1")); await w.things.add(projectTask("P2"))
-    for i in 1...12 { await w.things.add(todo("a\(i)", "Family \(i)", project: "P1")) }   // copies land in Reminders
-    for i in 1...6 { await w.reminders.add(reminder("b\(i)", "L2", "Chore \(i)")) }       // copies land in Things
+    for i in 1...12 { await w.things.add(todo("a\(i)", "Family \(i)", project: "P1")) }
+    for i in 1...6 { await w.reminders.add(reminder("b\(i)", "L2", "Chore \(i)")) }
     try await w.sync()
-    for i in 1...12 { await w.things.edit("a\(i)") { $0.trashed = true } }                 // 12 reminders to delete
-    for i in 1...5 { await w.reminders.remove("b\(i)") }                                   // 5 to-dos to trash
+    for i in 1...12 { await w.things.edit("a\(i)") { $0.trashed = true } }
+    for i in 1...5 { await w.reminders.remove("b\(i)") }
     return w
 }
 
@@ -115,16 +110,12 @@ private func twoListWorld() async throws -> World {
         }
         var report = SyncReport(config: SyncConfig(), links: LinkStore())
         let current = [held("A", 12), held("B", 11)]
-        // A targeted pass that held nothing leaves the notices alone.
         #expect(HeldDeletions.merged(current, report: report, forcedAll: false, forcedLists: [], fullPass: false) == current)
-        // A list held again takes the new count; a confirmed list goes.
         report.heldDeletions = [held("B", 13)]
         #expect(HeldDeletions.merged(current, report: report, forcedAll: false, forcedLists: ["A"], fullPass: false) == [held("B", 13)])
-        // Sync Now, and a clean full pass that found nothing to hold, clear everything.
         report.heldDeletions = []
         #expect(HeldDeletions.merged(current, report: report, forcedAll: true, forcedLists: [], fullPass: true).isEmpty)
         #expect(HeldDeletions.merged(current, report: report, forcedAll: false, forcedLists: [], fullPass: true).isEmpty)
-        // A full pass with failures proves nothing about the other lists.
         report.failures = 1
         #expect(HeldDeletions.merged(current, report: report, forcedAll: false, forcedLists: [], fullPass: true) == current)
     }
@@ -155,10 +146,10 @@ private func twoListWorld() async throws -> World {
 
         await coordinator.applyHeldDeletions(listId: "L1")
         #expect(await w.reminders.all(in: "L1").isEmpty)
-        #expect(coordinator.heldDeletions.map(\.mappingId) == ["L2"])       // Chores stays held ("Not Now")
+        #expect(coordinator.heldDeletions.map(\.mappingId) == ["L2"])
         if case .error = coordinator.phase {} else { Issue.record("phase should still report the hold") }
 
-        await coordinator.syncNow()                                          // Sync Now still lifts the limit for everything
+        await coordinator.syncNow()
         #expect(coordinator.heldDeletions.isEmpty && coordinator.phase == .idle)
     }
 }

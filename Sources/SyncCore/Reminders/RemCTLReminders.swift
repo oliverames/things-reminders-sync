@@ -2,24 +2,9 @@ import CryptoKit
 import Foundation
 import os
 
-/// `RemindersBackend` over RemCTL (`remctl`, whose signed Capability Host holds the Reminders permission).
-/// The app itself never needs Reminders access.
-///
-/// - Writes and list lookups go through one long-lived `remctl mcp serve` session.
-/// - Reads use one `remctl export --json` run (all reminders, completed included). MCP tool results are
-///   capped, which cuts a full export to a fraction of the rows, so the export runs as a one-shot process.
-///   Rows name their list by title; lists that share a title are told apart with one `export --list-id` run each.
-/// - A write whose answer is lost is never sent again: the reminder is re-read to see whether it landed.
-/// - RemCTL has no modification date, so modification times are synthesized: a digest per reminder id and per
-///   field (`SyncField`) is kept in memory and in `remctl-observed.json`. A field whose digest is new or changed
-///   is stamped with the time it was first seen that way; an unchanged one keeps its stamp. `lastModified` is the
-///   same for the reminder as a whole. Conflict resolution therefore has the resolution of the poll interval, and
-///   the first run after install treats every reminder as modified "now".
-/// - There is no push, so `changes()` polls the export and yields when the watched lists' content changes.
+/// RemCTL has no modification date, so modification times are synthesized from per-field digests.
 public actor RemCTLReminders: RemindersBackend {
     struct FieldStamp: Codable, Equatable { var hash: String; var stamp: Date }
-    /// One reminder in `remctl-observed.json`. `fields` is missing in files written before per-field stamps; such an
-    /// entry seeds every field with its one `stamp` (see `observe(item:)`).
     struct Observed: Codable, Equatable {
         var hash: String
         var stamp: Date
@@ -34,24 +19,18 @@ public actor RemCTLReminders: RemindersBackend {
 
     private var pollSeconds: Double
     private var watched: Set<String> = []
-    /// Lists whose sections are read (`remctl show`, because the export rows carry no section).
     private var sectionLists: Set<String> = []
     private var groceryLists: Set<String> = []
-    /// Section names per list id, from `get_list`. Dropped whenever the lists are re-read, so it lives for one pass or poll.
     private var sectionCache: [String: [(id: String, name: String)]] = [:]
-    /// Sections created by writes since the engine last asked (`takeCreatedSections`).
     private var createdSections: [CreatedReminderSection] = []
     private var executablePath: String?
     private var titleToIds: [String: [String]] = [:]
     private var idToTitle: [String: String] = [:]
-    /// Reminder id -> list id, from the last export. Rows only carry a list title, so this is what places a reminder
-    /// whose list shares its title with another list.
     private var knownLists: [Int: String] = [:]
     private var observed: [String: Observed] = [:]
     private var observedLoaded = false
     private var versionDetail = "Not checked yet"
 
-    /// `savesObservedState: false` reads `remctl-observed.json` and never writes it (the dry run).
     public init(executablePath: String? = nil, pollSeconds: Int = 10, stateDirectory: URL = StateStore.defaultDirectory,
                 savesObservedState: Bool = true) {
         self.init(transport: LiveRemCTLTransport(executablePath: executablePath), executablePath: executablePath,
@@ -70,10 +49,8 @@ public actor RemCTLReminders: RemindersBackend {
 
     // MARK: Configuration
 
-    /// Text for the UI: "Ready via RemCTL 2.5.0", or why RemCTL is unavailable.
     public func statusDetail() -> String { versionDetail }
 
-    /// Applies settings changes. A new path restarts the RemCTL session.
     public func configure(executablePath: String?, pollSeconds: Int) async {
         self.pollSeconds = max(1, Double(pollSeconds))
         let path = executablePath?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -84,21 +61,14 @@ public actor RemCTLReminders: RemindersBackend {
         }
     }
 
-    /// Everything a pass needs from the settings: the RemCTL path, the poll interval, the watched lists, and the lists
-    /// whose sections are read. The app and the dry run both set the backend up through this, so they read alike.
     public func apply(_ config: SyncConfig) async {
         await configure(executablePath: config.remctlPath, pollSeconds: config.remindersPollSeconds)
-        // A paused list is not watched, so a change in it starts no pass.
         setWatchedLists(config.watchedListIds)
-        // Sections are only read for the lists that mirror them.
         setSectionLists(config.sectionListIds)
     }
 
-    /// The list ids `changes()` watches. Empty means every list.
     public func setWatchedLists(_ ids: [String]) { watched = Set(ids) }
 
-    /// The list ids whose reminders should carry their Reminders section (project-mode lists that sync sections).
-    /// Reading a section needs one `remctl show` run per list, so other lists are left out.
     public func setSectionLists(_ ids: [String]) { sectionLists = Set(ids) }
 
     // MARK: Access
@@ -115,7 +85,6 @@ public actor RemCTLReminders: RemindersBackend {
         }
     }
 
-    /// Nothing to prompt for: re-checks RemCTL.
     public func requestAccess() async throws -> RemindersAccess { await access() }
 
     // MARK: Reading
@@ -170,7 +139,6 @@ public actor RemCTLReminders: RemindersBackend {
         // From here on the reminder exists. A failure in a later step must not lose its id, or the next pass would
         // create it a second time: the item is returned as it is and the engine retries what is missing.
         if let sectionName, created["status"]?.string == "partial" {
-            // The reminder exists but the private section step failed: finish with an update, never create twice.
             var retry: [String: JSONValue] = ["reminder_id": .number(Double(id)), "private": true]
             if let extra = try? await sectionArguments(sectionName, listId: listId) { retry.merge(extra) { $1 } }
             if (try? await transport.callTool("update_reminder", arguments: retry)) != nil { noteCreated(retry, sectionName, listId) }
@@ -198,8 +166,6 @@ public actor RemCTLReminders: RemindersBackend {
         }
     }
 
-    /// The id of a reminder that a lost `create_reminder` answer may have made: the only reminder with that title in
-    /// the list that was not there at the last read. Nil when there is none, or more than one.
     private func findCreated(title: String, listId: String, knownBefore: Set<String>) async throws -> Int? {
         let rows = try await exportRows()
         let lists = try await listsOfRows(rows, needed: [listId])
@@ -209,8 +175,6 @@ public actor RemCTLReminders: RemindersBackend {
         return hits.count == 1 ? hits[0].id : nil
     }
 
-    /// `set_completion`, sent once. When the answer is lost the reminder is re-read: a completion that landed shows as
-    /// the wanted state, or (a repeating reminder, which advances instead) as a due date that moved on from `before`.
     /// RemCTL itself never repeats an uncertain completion of a repeating reminder, because each one advances the series.
     private func setCompletion(_ id: Int, completed: Bool, date: Date?, before: Row?) async throws {
         var args: [String: JSONValue] = ["reminder_id": .number(Double(id)), "completed": .bool(completed)]
@@ -229,14 +193,10 @@ public actor RemCTLReminders: RemindersBackend {
         var current = numeric
         var fields: [String: JSONValue] = [:]
         if let title = patch.title { fields["title"] = .string(title) }
-        if let notes = patch.notes { fields["notes"] = .string(notes) }   // "" clears the notes
+        if let notes = patch.notes { fields["notes"] = .string(notes) }
         if let due = patch.due {
-            // Only the due date is sent. RemCTL itself moves an alarm that sat at the old due time (or removes it when
-            // the due becomes all-day or is cleared) and leaves every other alarm alone; an explicit `alarm` would
-            // replace them, and `alarm: clear` removes them all (early and custom alerts included).
             if let due, let spec = Self.dueSpec(due) {
                 fields["due"] = .string(spec.due)
-                // A reminder with no alarm at all gets one at the new time, so a newly timed due still notifies.
                 if let alarm = spec.alarm, try await row(id: numeric).hasAlarms == false { fields["alarm"] = .string(alarm) }
             } else {
                 fields["due"] = "clear"
@@ -244,7 +204,6 @@ public actor RemCTLReminders: RemindersBackend {
         }
         if let recurrence = patch.recurrence {
             if let rule = recurrence {
-                // The due day the rule applies to: the one this patch sets, else the reminder's current one.
                 var dueNow: DueDate?
                 if let due = patch.due { dueNow = due } else { dueNow = try await row(id: numeric).due }
                 guard let spec = RemCTLRecurrence.spec(for: rule, due: dueNow) else {
@@ -259,23 +218,16 @@ public actor RemCTLReminders: RemindersBackend {
             guard let numericList = Int(listId) else { throw RemCTLError.tool("Reminders list not found") }
             fields["list_id"] = .number(Double(numericList))
         }
-        // Priority is a plain field: "high", "medium", "low" or "none".
         if let priority = patch.priority { fields["priority"] = .string(priority.rawValue) }
-        // Rich link, flag, tags and subtasks are private metadata writes. Without `private` RemCTL would append the
-        // link to the notes, so `private` always travels with them. A rich link can only be added, never replaced or
-        // cleared (viticci/remctl#79); the engine only sends one for a reminder that has none.
         var privateFields: [String: JSONValue] = [:]
         if let url = patch.url { privateFields["url"] = .string(url) }
         if let flagged = patch.flagged { privateFields["flagged"] = .bool(flagged) }
         if let tags = patch.tags {
-            // `set_tags` replaces every tag and takes ONE comma-separated string; `clear_tags` removes them all.
             if tags.contains(where: { $0.contains(",") }) { throw RemCTLError.tool("RemCTL cannot write a tag whose name contains a comma") }
-            // Reminders tags hold no whitespace, so each goes out in the form it will be stored in, and once.
             let sent = TagEnvironment.reminderTags(tags)
             if sent.isEmpty { privateFields["clear_tags"] = true } else { privateFields["set_tags"] = .string(sent.joined(separator: ",")) }
         }
         if let subtasks = patch.addSubtasks, !subtasks.isEmpty { privateFields["subtasks"] = .array(subtasks.map { .string($0) }) }
-        // Assignment in a shared list (`--assign` / `--unassign`). No read shows it, so nothing is read back.
         if let assignee = patch.assignee {
             if let assignee { privateFields["assign"] = .string(assignee) } else { privateFields["unassign"] = true }
         }
@@ -289,8 +241,6 @@ public actor RemCTLReminders: RemindersBackend {
             do {
                 result = try await transport.callTool("update_reminder", arguments: fields)
             } catch let error as RemCTLError where error.kind == .uncertain {
-                // Never sent again (subtasks would be added twice, a move could copy twice). The reminder is re-read:
-                // when it shows what was written the write landed; otherwise the error stands and the next pass retries.
                 guard patch.addSubtasks?.isEmpty ?? true, patch.listId == nil,
                       try await plainFieldsLanded(patch, id: numeric) else { throw error }
             }
@@ -299,7 +249,7 @@ public actor RemCTLReminders: RemindersBackend {
             if let newId = result["id"]?.int { current = newId }
         }
         // `.some(nil)` (remove from section) is not possible with RemCTL 2.5.0: nothing is sent and the
-        // returned item still shows its section, which is how the engine notices (docs/SPEC.md).
+        // returned item still shows its section, which is how the engine notices.
         if case .some(.some(let wanted)) = patch.section {
             let listId: String?
             if let moved = patch.listId { listId = moved } else { listId = try await listIdOfReminder(current) }
@@ -317,17 +267,13 @@ public actor RemCTLReminders: RemindersBackend {
             }
         }
         if let completed = patch.completed {
-            // Read first: RemCTL rejects a completion date on a recurring reminder, and the due date before the write
-            // is what tells whether an unconfirmed completion of one landed.
+            // Read first: RemCTL rejects a completion date on a recurring reminder.
             var before: Row?
             if completed { before = try await row(id: current) }
             try await setCompletion(current, completed: completed, date: before?.isRepeating == false ? patch.completionDate : nil,
                                     before: before)
         }
         var item = try await fetch(id: current, listHint: patch.listId)
-        // Private (ReminderKit) writes land a moment after the call returns, so an immediate read can still show
-        // the old tags, flag or link (seen live on 2026-11-09: 5 of 7 tag writes read back stale, all had landed).
-        // Re-read briefly before the engine decides a field did not take.
         if !privateFields.isEmpty {
             for delay in privateReadBackDelays where !Self.privateFieldsLanded(patch, in: item) {
                 try await Task.sleep(for: delay)
@@ -337,11 +283,9 @@ public actor RemCTLReminders: RemindersBackend {
         return item
     }
 
-    /// Waits between re-reads after a private write.
     private var privateReadBackDelays: [Duration] = [.milliseconds(300), .milliseconds(700), .milliseconds(1500)]
     func setPrivateReadBackDelays(_ delays: [Duration]) { privateReadBackDelays = delays }
 
-    /// True when a re-read shows every plain field of the patch (title, notes, due, repeat) as written.
     private func plainFieldsLanded(_ patch: ReminderPatch, id: Int) async throws -> Bool {
         let now = try await row(id: id)
         if let title = patch.title, now.title != title { return false }
@@ -354,8 +298,6 @@ public actor RemCTLReminders: RemindersBackend {
         return true
     }
 
-    /// Reminders stores a tag without whitespace and treats tags that differ only in case as one tag, so what was
-    /// sent and what reads back compare by `TagEnvironment.key`.
     static func tagKeys(_ tags: [String]) -> Set<String> { Set(tags.map(TagEnvironment.key).filter { !$0.isEmpty }) }
 
     static func privateFieldsLanded(_ patch: ReminderPatch, in item: ReminderItem) -> Bool {
@@ -370,9 +312,8 @@ public actor RemCTLReminders: RemindersBackend {
         do {
             _ = try await transport.callTool("delete_reminder", arguments: ["reminder_id": .number(Double(numeric))])
         } catch let error as RemCTLError where error.kind == .tool && error.message.lowercased().contains("not found") {
-            return   // already gone
+            return
         } catch let error as RemCTLError where error.kind == .uncertain {
-            // Not sent again: the delete landed when the reminder can no longer be read.
             if (try? await row(id: numeric)) != nil { throw error }
         }
         observed[id] = nil
@@ -383,8 +324,6 @@ public actor RemCTLReminders: RemindersBackend {
 
     private static func sectionKey(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
-    /// The section name to write, or nil when there is nothing to write (blank name, or a Groceries list,
-    /// which auto-categorizes: sections there are read-only).
     private func writableSection(_ name: String?, listId: String) -> String? {
         guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
               !groceryLists.contains(listId) else { return nil }
@@ -403,7 +342,6 @@ public actor RemCTLReminders: RemindersBackend {
         return found
     }
 
-    /// `section` for an existing section (`section_id` when several share the name), else `new_section`.
     private func sectionArguments(_ name: String, listId: String) async throws -> [String: JSONValue] {
         let key = Self.sectionKey(name)
         let hits = try await sections(ofList: listId).filter { Self.sectionKey($0.name) == key }
@@ -412,7 +350,6 @@ public actor RemCTLReminders: RemindersBackend {
         return ["new_section": .string(name)]
     }
 
-    /// Records a section the write just created (`new_section` was sent and the call succeeded).
     private func noteCreated(_ args: [String: JSONValue], _ name: String, _ listId: String) {
         guard args.keys.contains("new_section") else { return }
         let c = CreatedReminderSection(listId: listId, name: name)
@@ -425,13 +362,11 @@ public actor RemCTLReminders: RemindersBackend {
         return taken
     }
 
-    /// `remctl section-delete NAME --list-id N --force --private --json`. A section that is already gone is fine.
     public func deleteSection(name: String, listId: String) async throws {
         guard let numeric = Int(listId) else { throw RemCTLError.tool("Reminders list not found") }
         do {
             _ = try await transport.runCLI(["section-delete", name, "--list-id", String(numeric), "--force", "--private", "--json"])
         } catch let error as RemCTLError where error.message.lowercased().contains("not found") {
-            // already gone
         }
         sectionCache[listId] = nil
     }
@@ -441,10 +376,6 @@ public actor RemCTLReminders: RemindersBackend {
         return try? await resolveList(of: current, hint: nil)
     }
 
-    /// Reminder id to section name for the given lists, from `remctl show --completed` (the export has no sections).
-    /// A failure throws, so a pass never mistakes "could not read" for "no section".
-    /// `show` costs ~1.8 s per list, so one `remctl sections --json` call (~0.8 s, keyed by list title)
-    /// first finds the lists that have any sections; lists without sections need no `show` at all.
     private func loadSections(for lists: Set<String>) async throws -> [Int: String] {
         var map: [Int: String] = [:]
         let candidates = lists.intersection(sectionLists)
@@ -484,10 +415,6 @@ public actor RemCTLReminders: RemindersBackend {
                 let scope = watched
                 let rows = try await exportRows()
                 let lists = try await listsOfRows(rows, needed: scope)
-                // Cheap change probe: hash the raw export rows of the watched lists. It never reads
-                // sections and never touches the observed-modification stamps (a poll without sections
-                // would flip every sectioned reminder's hash and fake edits). A move between sections
-                // alone does not change the export, so it syncs at the next full reconcile.
                 let digest = Self.sha(rows.filter { row in
                     scope.isEmpty || row["id"]?.int.flatMap { lists[$0] }.map(scope.contains) == true
                 }.map { $0.serialized() }.sorted().joined(separator: "\n"))
@@ -546,7 +473,6 @@ public actor RemCTLReminders: RemindersBackend {
         var tags: [String]
         var flagged: Bool
         var priority: ReminderPriority
-        /// `get_reminder` only (the export does not list alarms): the reminder has at least one alarm of any kind.
         var hasAlarms: Bool
 
         init?(_ json: JSONValue) {
@@ -569,7 +495,6 @@ public actor RemCTLReminders: RemindersBackend {
             url = json["url"]?.string.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             tags = (json["tags"]?.array ?? []).compactMap(\.string)
             flagged = json["flagged"]?.flag ?? false
-            // "none", "low", "medium" or "high"; anything else reads as none.
             priority = json["priority"]?.string.flatMap(ReminderPriority.init(rawValue:)) ?? .none
             deepLink = json["deepLink"]?.string
             section = json["section"]?.string
@@ -582,7 +507,6 @@ public actor RemCTLReminders: RemindersBackend {
         return row
     }
 
-    /// The list id for a row's list title, or nil when the title is unknown or shared by several lists.
     private func listId(forTitle title: String?) -> String? {
         guard let title, let ids = titleToIds[title], ids.count == 1 else { return nil }
         return ids[0]
@@ -595,8 +519,6 @@ public actor RemCTLReminders: RemindersBackend {
         return observe(item: Self.item(row, listId: list, section: sectionLists.contains(list) ? row.section : nil))
     }
 
-    /// The list a `get_reminder` row is in: the hint, else the only list with the row's title, else (a title shared
-    /// by several lists) the list the reminder was last exported in, as long as that list still has that title.
     private func resolveList(of row: Row, hint: String?) async throws -> String {
         if let hint { return hint }
         if listId(forTitle: row.list) == nil, titleToIds[row.list ?? ""] == nil { _ = try await refreshLists() }
@@ -605,10 +527,6 @@ public actor RemCTLReminders: RemindersBackend {
         throw RemCTLError.tool("Could not tell which Reminders list \"\(row.list ?? "")\" is; its title is not unique")
     }
 
-    /// Reminder id -> list id for the export rows. A row only names its list by title, so when several lists share a
-    /// title each of them is exported by id (`remctl export --list-id N`) to place its rows. `needed` limits that extra
-    /// work to titles that involve one of those lists (empty: all). A needed row that cannot be placed throws: a pass
-    /// must never read "could not tell which list" as "the list is empty", which would look like deletions.
     private func listsOfRows(_ rows: [JSONValue], needed: Set<String>) async throws -> [Int: String] {
         var map: [Int: String] = [:]
         var shared: Set<String> = []
@@ -644,14 +562,9 @@ public actor RemCTLReminders: RemindersBackend {
 
     // MARK: Synthesized modification time
 
-    /// Maps export rows to items (skipping subtasks and rows without a known list), stamps `lastModified`, and
-    /// prunes stored hashes for reminders that no longer exist. `sectionsLoaded` are the section-mirroring lists whose
-    /// sections this read loaded: rows of the other such lists are left alone, because hashing them without their
-    /// section would stamp every sectioned reminder there as modified now.
     private func observe(_ rows: [JSONValue], lists: [Int: String], sections: [Int: String], sectionsLoaded: Set<String>) -> [ReminderItem] {
         var items: [ReminderItem] = []
         var seen: Set<String> = []
-        // Subtask rows are not reminders of their own: each is listed on its parent (checklist items in Things).
         var subtasks: [Int: [ReminderSubtask]] = [:]
         for json in rows {
             guard let row = Row(json), row.isSubtask, let parent = row.parentId else { continue }
@@ -672,8 +585,6 @@ public actor RemCTLReminders: RemindersBackend {
         return items
     }
 
-    /// Stamps the item and each of its fields. `subtasksKnown` is true for export reads only: a `get_reminder` row
-    /// does not list subtasks, so a single read leaves the subtask stamp alone.
     private func observe(item: ReminderItem, subtasksKnown: Bool = false, persist: Bool = true) -> ReminderItem {
         loadObservedIfNeeded()
         let hash = Self.contentHash(item)
@@ -681,8 +592,6 @@ public actor RemCTLReminders: RemindersBackend {
         let old = observed[item.id]
         let unchanged = old?.hash == hash
         let stamp = unchanged ? old!.stamp : now
-        // A field with no stamp yet (an entry from before per-field stamps, or subtasks first read now) is as old as
-        // the reminder's one stamp when the reminder is otherwise unchanged; else it cannot be told apart from an edit.
         var fields = old?.fields ?? [:]
         for (field, value) in Self.fieldDigests(item) where subtasksKnown || field != .checklist {
             if let known = fields[field.rawValue] {
@@ -738,18 +647,14 @@ public actor RemCTLReminders: RemindersBackend {
         let completion = item.completionDate.map { String(Int($0.timeIntervalSince1970)) } ?? "-"
         var parts = [item.title, item.notes, due, item.completed ? "1" : "0", completion, item.listId]
         if let rule = item.recurrence { parts.append("rule:" + stableDescription(rule)) } else if item.isRepeating { parts.append("rule:?") }
-        if let section = item.section { parts.append(section) }   // appended only when set, so hashes of unsectioned items are unchanged
-        // The same holds for the fields below: items without a link, tags, flag or subtasks keep their old hash.
+        if let section = item.section { parts.append(section) }
         if let url = item.url { parts.append("url:" + url) }
         if !item.tags.isEmpty { parts.append("tags:" + item.tags.sorted().joined(separator: ",")) }
         if item.flagged { parts.append("flagged") }
         if item.priority != .none { parts.append("priority:" + item.priority.rawValue) }
-        // Subtasks are left out on purpose: `get_reminder` rows do not list them, and the stamp only decides which side's
-        // edit is newer; subtasks merge without it.
         return sha(parts.joined(separator: "\u{1F}"))
     }
 
-    /// A short digest of each field's value (the file never holds the text itself).
     static func fieldDigests(_ item: ReminderItem) -> [SyncField: String] {
         let sep = "\u{1F}"
         let due = item.due.map { "\($0.day)/\($0.minutes.map(String.init) ?? "-")" } ?? "-"
@@ -769,7 +674,6 @@ public actor RemCTLReminders: RemindersBackend {
         return values.mapValues { String(sha($0).prefix(16)) }
     }
 
-    /// Deterministic text for a rule (Swift's `hashValue` changes on every launch and these hashes are persisted).
     private static func stableDescription(_ rule: RepeatRule) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -780,9 +684,6 @@ public actor RemCTLReminders: RemindersBackend {
         SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// `2026-11-09T09:00:00` (local). With `allDay` the time part is ignored, unless `displayDate` (the time
-    /// Reminders shows the item at, from an alert on the due day) carries a time on that same day: Reminders then
-    /// shows "Nov 9, 9:00 AM", so the item is read as due at that time.
     static func parseDue(_ text: String, allDay: Bool, displayDate: String? = nil) -> DueDate? {
         let parts = text.split(separator: "T", maxSplits: 1).map(String.init)
         guard let day = parts.first, day.count == 10, day.split(separator: "-").count == 3 else { return nil }
@@ -796,7 +697,6 @@ public actor RemCTLReminders: RemindersBackend {
         return DueDate(day: day, minutes: time[0] * 60 + time[1])
     }
 
-    /// `2026-10-15T15:58:16.078038` or `2026-11-09T09:00:00`, in the local time zone.
     static func parseLocal(_ text: String) -> Date? {
         let halves = text.split(separator: "T", maxSplits: 1).map(String.init)
         guard halves.count == 2 else { return nil }
@@ -810,15 +710,12 @@ public actor RemCTLReminders: RemindersBackend {
         return Calendar.current.date(from: components)
     }
 
-    /// `2026-11-09T09:00:00`, local.
     static func localISO(_ date: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         return String(format: "%04d-%02d-%02dT%02d:%02d:%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0,
                       c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
     }
 
-    /// The `due` argument, plus an `alarm` at the same instant for timed dues so Reminders notifies
-    /// (mirrors the Things reminder).
     static func dueSpec(_ due: DueDate) -> (due: String, alarm: String?)? {
         guard due.day.split(separator: "-").count == 3 else { return nil }
         guard let minutes = due.minutes else { return (due.day, nil) }

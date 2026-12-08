@@ -1,5 +1,3 @@
-// Renders docs/images/menubar-states-{light,dark}.png from the app's own MenuBarIcon drawing.
-// Usage: scripts/render-readme-art.sh
 import AppKit
 
 let out = CommandLine.arguments[1]
@@ -19,7 +17,6 @@ for (name, fg, bg) in [("light", NSColor.black, NSColor(white: 0.96, alpha: 1)),
     NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: width, height: height), xRadius: 10, yRadius: 10).fill()
     for (i, state) in states.enumerated() {
         let icon = MenuBarIcon.image(for: state)
-        // Tint the template image the way the menu bar does.
         let tinted = NSImage(size: icon.size, flipped: false) { r in
             icon.draw(in: r); fg.set(); r.fill(using: .sourceAtop); return true
         }

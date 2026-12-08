@@ -1,7 +1,6 @@
 import Foundation
 import SyncCore
 
-/// `trs-admin dry-run`: one full pass with writes printed instead of sent (SyncCore's `DryRun`). Nothing is saved.
 func runDryRun(config: SyncConfig, links: LinkStore, log: [SyncLogEntry], things: any ThingsBackend, executablePath: String?) async throws {
     let result = try await DryRun.run(config: config, links: links, things: things,
                                       reminders: DryRun.remindersBackend(executablePath: executablePath),

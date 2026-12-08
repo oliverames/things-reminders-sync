@@ -3,7 +3,6 @@ import SyncCore
 
 struct ActivityTab: View {
     let coordinator: SyncCoordinator
-    /// "Clear" only hides older entries in this view; the coordinator's log is untouched.
     @State private var clearedBefore: Date?
 
     private var entries: [SyncLogEntry] {

@@ -2,20 +2,16 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// Explicit teardown of one list, and removal of completed copies.
-
 private func appWorld() -> World {
     World(mappings: [ListMapping(id: "L1", listTitle: "Alpha", mode: .project, targetId: nil, targetTitle: "Alpha")])
 }
 
-/// L1 synced into an app-created project with a mix of items:
-/// "Both" existed on both sides (original pair), "From reminder" became a Things copy, "From Things" a reminder copy.
 private func mixedWorld() async throws -> World {
     var w = World(mappings: [ListMapping(id: "L1", listTitle: "Alpha", mode: .project, targetId: "PX", targetTitle: "Alpha")])
     await w.things.add(projectTask("PX"))
     await w.things.add(todo("t1", "Both", project: "PX"))
     await w.reminders.add(reminder("r1", "L1", "Both"))
-    try await w.sync()                                    // first link: "Both" pairs
+    try await w.sync()
     await w.reminders.add(reminder("r2", "L1", "From reminder"))
     await w.things.add(todo("t3", "From Things", project: "PX"))
     try await w.sync()
@@ -41,13 +37,12 @@ private func preview(_ w: World, _ id: String = "L1") async throws -> TeardownPr
     #expect(report.completed && report.thingsTrashed == 1 && report.remindersDeleted == 1)
     let thingsCopy = try #require(w.links.links.first { $0.copySide == .things })
     let reminderCopy = try #require(w.links.links.first { $0.copySide == .reminders })
-    #expect(await w.things.trashCalls() == [thingsCopy.thingsId])                    // Things: trash, never a delete
+    #expect(await w.things.trashCalls() == [thingsCopy.thingsId])
     #expect(await w.things.task(thingsCopy.thingsId)?.trashed == true)
     #expect(await w.reminders.deletes == [reminderCopy.reminderId])
     #expect(await w.things.task("t1")?.trashed == false && w.links.links.contains { $0.reminderId == "r1" })
-    #expect(await w.reminders.item("r1") != nil)                                     // the original pair survives on both sides
-    #expect(await w.things.task(reminderCopy.thingsId)?.trashed == false)            // the original to-do of a reminder copy stays
-    // Every removal is logged; links, first-link marker are gone; the mapping is off but kept.
+    #expect(await w.reminders.item("r1") != nil)
+    #expect(await w.things.task(reminderCopy.thingsId)?.trashed == false)
     #expect(report.log.filter { $0.level == .change }.count == 2)
     #expect(report.links.links.isEmpty && report.links.linkedMappings["L1"] == nil)
     #expect(report.config.mappings.count == 1 && report.config.mappings[0].enabled == false)
@@ -82,7 +77,6 @@ private func preview(_ w: World, _ id: String = "L1") async throws -> TeardownPr
 }
 
 @Test func teardownRemovesAppCreatedContainersOnlyWhenEmpty() async throws {
-    // Only copies in an app-created project and heading: everything goes, project and heading to the Trash.
     var w = appWorld()
     await w.reminders.add(reminder("r1", "L1", "One", section: "Errands"))
     await w.reminders.add(reminder("r2", "L1", "Two"))
@@ -97,19 +91,18 @@ private func preview(_ w: World, _ id: String = "L1") async throws -> TeardownPr
     await w.things.clearRecords()
     let report = try await engine(w).teardown(config: w.config, links: w.links, listId: "L1", removeCopies: true, removeMapping: false)
     #expect(report.completed && report.containersRemoved == 2 && report.sectionsRemoved == 1)
-    #expect(await w.reminders.sectionDeletes == ["L1:Plans"])   // the user's "Mine" section stays
+    #expect(await w.reminders.sectionDeletes == ["L1:Plans"])
     let trashed = await w.things.trashCalls()
     #expect(Set(trashed).isSuperset(of: [project, heading]) && trashed.count == 4)
     #expect(report.links.ownedThings.isEmpty)
-    #expect(await w.things.all().count == 2)                                           // still there, in the Trash
-    #expect(report.config.mappings[0].targetId == nil)                                 // the removed project is no longer the target
+    #expect(await w.things.all().count == 2)
+    #expect(report.config.mappings[0].targetId == nil)
 
-    // An original in the app-created project keeps it alive; a user section is never deleted.
     var m = appWorld()
     await m.reminders.add(reminder("r1", "L1", "Copy"))
     try await m.sync()
     let proj = try #require(m.config.mappings[0].targetId)
-    await m.things.add(todo("tu", "User's own", project: proj))                         // unlinked, still counts
+    await m.things.add(todo("tu", "User's own", project: proj))
     let kept = try await engine(m).teardown(config: m.config, links: m.links, listId: "L1", removeCopies: true, removeMapping: false)
     #expect(kept.thingsTrashed == 1 && kept.containersRemoved == 0)
     #expect(kept.links.ownedThings.contains { $0.id == proj })
@@ -133,7 +126,6 @@ private func preview(_ w: World, _ id: String = "L1") async throws -> TeardownPr
     for l in w.links.links { await w.reminders.remove(l.reminderId) }
     let held = try await w.sync()
     #expect(held.deletionsHeld)
-    // ... the confirmed teardown does not.
     var w2 = World(mappings: [ListMapping(id: "L1", listTitle: "Alpha", mode: .project, targetId: "PX", targetTitle: "Alpha")])
     await w2.things.add(projectTask("PX"))
     for i in 0..<14 { await w2.reminders.add(reminder("r\(i)", "L1", "Item \(i)")) }
@@ -149,17 +141,17 @@ private func preview(_ w: World, _ id: String = "L1") async throws -> TeardownPr
     w.config.includeCompletedOnFirstLink = true
     await w.things.add(projectTask("PX"))
     await w.things.add(todo("t1", "Done both", project: "PX", status: .completed))
-    await w.reminders.add(reminder("r1", "L1", "Done both", done: true))                  // original pair
-    await w.reminders.add(reminder("r2", "L1", "Done in reminders", done: true))          // -> Things copy
-    await w.things.add(todo("t3", "Done in Things", project: "PX", status: .completed))   // -> reminder copy
+    await w.reminders.add(reminder("r1", "L1", "Done both", done: true))
+    await w.reminders.add(reminder("r2", "L1", "Done in reminders", done: true))
+    await w.things.add(todo("t3", "Done in Things", project: "PX", status: .completed))
     await w.reminders.add(reminder("r4", "L1", "Open one"))
     try await w.sync()
     #expect(w.links.links.filter(\.copiedCompleted).count == 2)
     let report = try await engine(w).removeCompletedCopies(config: w.config, links: w.links)
     #expect(report.thingsTrashed == 1 && report.remindersDeleted == 1 && report.completed)
-    #expect(await w.things.task("t1")?.trashed == false)   // original pair kept
+    #expect(await w.things.task("t1")?.trashed == false)
     #expect(await w.reminders.item("r1") != nil)
-    #expect(await w.things.task("t3")?.trashed == false)                                    // the original of a reminder copy stays
+    #expect(await w.things.task("t3")?.trashed == false)
     #expect(await w.reminders.item("r2") != nil)
     #expect(report.links.links.count == 2 && report.links.links.allSatisfy { !$0.copiedCompleted })
     w.links = report.links
@@ -170,7 +162,6 @@ private func preview(_ w: World, _ id: String = "L1") async throws -> TeardownPr
 
 // MARK: Serialized with sync passes
 
-/// Forwards to a `FakeReminders` but can hold `reminders(inLists:)` open, like a slow pass.
 actor GatedReminders: RemindersBackend {
     let inner: FakeReminders
     private var blocked = false
@@ -220,17 +211,17 @@ private struct StubCredentials: CredentialStore {
         makeThings: { _, _ in things }, verifyThings: { _, _ in "key" }, runsObservers: false))
     await things.clearRecords()
 
-    let pass = Task { @MainActor in await coordinator.start() }              // pass 1 stops inside the Reminders read
+    let pass = Task { @MainActor in await coordinator.start() }
     while await gated.reads == 0 { try await Task.sleep(for: .milliseconds(10)) }
     #expect(coordinator.teardownPreview(listId: "L1").copyCount >= 0)
     let stop = Task { @MainActor in await coordinator.stopSyncing(listId: "L1", removeCopies: true, removeMapping: true) }
     try await Task.sleep(for: .milliseconds(200))
-    #expect(await gated.reads == 1)                                          // the teardown has not started reading
+    #expect(await gated.reads == 1)
     #expect(await things.trashCalls().isEmpty)
     await gated.release()
     await pass.value
     await stop.value
-    #expect(await things.trashCalls().count == 1)                            // the Things copy, once the pass was done
+    #expect(await things.trashCalls().count == 1)
     #expect(await w.reminders.deletes.count == 1)
     #expect(coordinator.config.mappings.isEmpty)
     #expect(store.loadLinks().links.isEmpty)

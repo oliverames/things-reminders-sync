@@ -96,7 +96,6 @@ private struct RemCTLRow: View {
         .onAppear { path = coordinator.config.remctlPath ?? "" }
     }
 
-    /// Saves the path through `updateConfig`; clearing the field returns to the default locations.
     private func applyPath() {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         let value: String? = trimmed.isEmpty ? nil : trimmed

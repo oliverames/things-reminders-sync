@@ -12,8 +12,6 @@ func render(_ px: Int) -> Data {
         let path = NSBezierPath(roundedRect: inset, xRadius: CGFloat(px) * 0.2, yRadius: CGFloat(px) * 0.2)
         NSGradient(starting: NSColor(calibratedRed: 0.20, green: 0.52, blue: 0.98, alpha: 1),
                    ending: NSColor(calibratedRed: 0.10, green: 0.33, blue: 0.82, alpha: 1))!.draw(in: path, angle: -90)
-        // The menu bar mark (Sources/ThingsRemindersSync/MenuBarIcon.swift), in white: a rounded to-do
-        // checkbox with a check and a sync badge. Coordinates are the mark's 18-point grid, scaled.
         let k = CGFloat(px) * 0.56 / 18
         let ox = (rect.width - 18 * k) / 2, oy = (rect.height - 18 * k) / 2
         func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: ox + x * k, y: oy + (18 - y) * k) }
@@ -26,7 +24,6 @@ func render(_ px: Int) -> Data {
         check.move(to: pt(4.3, 7.6)); check.line(to: pt(6.5, 9.9)); check.line(to: pt(10.6, 4.9))
         check.lineWidth = 1.6 * k; check.lineCapStyle = .round; check.lineJoinStyle = .round
         check.stroke()
-        // Cut the badge area out of the box in the tile's colour, then draw the sync arrows.
         let c = pt(13.3, 13.3)
         let cut = NSBezierPath(ovalIn: NSRect(x: c.x - 5.6 * k, y: c.y - 5.6 * k, width: 11.2 * k, height: 11.2 * k))
         NSGraphicsContext.saveGraphicsState()

@@ -1,40 +1,29 @@
 import Foundation
 
 public enum SyncScope: Sendable, Equatable {
-    /// Re-read everything and reconcile every enabled mapping (also runs first-link pairing).
     case full
-    /// Only the given Things items and/or whatever changed in Reminders.
     case targeted(thingsIds: Set<String>, remindersChanged: Bool)
 }
 
 public struct SyncReport: Sendable {
-    /// The configuration with newly created target ids written back.
     public var config: SyncConfig
     public var links: LinkStore
     public var createdInThings = 0
     public var createdInReminders = 0
     public var updatedInThings = 0
     public var updatedInReminders = 0
-    /// Things to-dos moved to the Trash.
     public var deletedInThings = 0
     public var deletedInReminders = 0
-    /// Existing items paired by title on first link.
     public var linked = 0
-    /// Links dropped (item moved out of scope, or an unpropagated deletion).
     public var unlinked = 0
-    /// Per-item failures; the failed items are retried on the next pass.
     public var failures = 0
     public var firstFailure: String?
-    /// True when the deletion safety limit held back deletions.
     public var deletionsHeld = false
-    /// What was held, per list: counts by side and a few titles.
     public var heldDeletions: [HeldDeletions] = []
     public var log: [SyncLogEntry] = []
     public var snapshot = ThingsSnapshot()
     public var reminderLists: [ReminderList] = []
-    /// Reminders read at the start of the pass (for previews; sections only for lists that mirror them).
     public var reminders: [ReminderItem] = []
-    /// App-created containers and sections removed this pass (retargeted old targets, emptied headings and sections).
     public var removedContainers = 0
 
     public var changeCount: Int {
@@ -43,11 +32,9 @@ public struct SyncReport: Sendable {
     }
 }
 
-/// Pure sync logic against the two backends (docs/SPEC.md). All state lives in the arguments and the report.
 public struct SyncEngine: Sendable {
     public static let maxDeletionsPerPass = 10
     public static let maxDeletionFraction = 0.25
-    /// Up to this many deletions in a list are never held by the fraction (short lists would trip it all the time).
     public static let fractionExemptDeletions = 3
 
     let things: any ThingsBackend
@@ -58,10 +45,6 @@ public struct SyncEngine: Sendable {
         self.things = things; self.reminders = reminders; self.timeZone = timeZone
     }
 
-    /// Runs one pass. `forceDeletions` lifts the deletion safety limit (the user acknowledged it with Sync Now);
-    /// `forceDeletionsIn` lifts it for those lists only (the user confirmed Apply Deletions for them).
-    /// `backfillLog` (newest first) lets a full pass infer the ownership ledger for data created before it existed
-    /// (see `LedgerBackfill`); the coordinator passes it only until the one-time backfill has run.
     public func sync(config: SyncConfig, links: LinkStore, scope: SyncScope, forceDeletions: Bool = false,
                      forceDeletionsIn: Set<String> = [], backfillLog: [SyncLogEntry]? = nil) async throws -> SyncReport {
         let pass = SyncPass(engine: self, config: config, store: links, scope: scope, force: forceDeletions,
@@ -82,29 +65,18 @@ struct MergePlan {
     var thingsPatch = ThingsTodoPatch()
     var fingerprint: Fingerprint
     var conflicts: [String] = []
-    /// The group (heading) the Things to-do should move to: `.some(nil)` is directly in the project.
-    /// Resolved to a placement (finding or creating the heading) just before the write.
     var thingsGroup: String??
-    /// Repeating pairs: writes to occurrences (not the linked to-do): completing the occurrence for the old day,
-    /// or moving an open occurrence.
     var occurrenceWrites: [(id: String, patch: ThingsTodoPatch)] = []
-    /// Repeating pairs: the reminder's own due after this write is the pair's new due (it advanced itself).
     var reminderAdvances = false
-    /// `.reminderRepeats` pairs: replace the plain to-do with a fresh one for the reminder's new due.
     var replaceThings = false
-    /// The stored fingerprint this plan was made against (nil on a first link); a field whose write did not take falls back to it.
     var base: Fingerprint?
-    /// Subtask completions and deletions (through the subtasks' own ids), run after the reminder update.
     var subtaskOps: [SubtaskOp] = []
-    /// Checklist keys whose Reminders side was written, verified by a re-read.
     var checklistTouched: Set<String> = []
 }
 
-/// The two sides' groups for a pair whose mapping syncs sections.
 struct GroupInput {
     var things: String?
     var reminders: String?
-    /// Groceries lists categorize themselves: the engine reads their sections but never writes them.
     var remindersReadOnly: Bool
 }
 
@@ -126,21 +98,15 @@ final class SyncPass {
     var activeById: [String: ListMapping] = [:]
     var activeOrder: [ListMapping] = []
     var thingsScope: [String: String] = [:]
-    /// `sectionsAsProjects`: per list, the keys of the sections its reminders are in or the app created, and the
-    /// to-dos linked through it. Filled on first use (`mirrorState`).
     var mirrorCache: [String: (sections: Set<String>, linked: Set<String>)] = [:]
     var pendingDeletes: [String: [(linkId: UUID, action: PendingDelete, title: String)]] = [:]
     var removedLinks: Set<UUID> = []
     var failedMappings: Set<String> = []
     var groceryLists: Set<String> = []
     var tagEnv = TagEnvironment()
-    /// Lists that were paused and are syncing again: until a full pass has gone through, nothing missing is a deletion.
     var resuming: Set<String> = []
-    /// Mapping id -> id of the existing Things tag its `alwaysTag` names (never for a list that syncs one way from Things).
     var alwaysTagIds: [String: String] = [:]
-    /// Why a queued reminder deletion happens when it is not a deleted to-do (link id -> reason, for the log).
     var deleteReasons: [UUID: String] = [:]
-    /// Links whose reminder is being removed because the to-do moved to Someday: parked once the deletion ran.
     var parkAfterDelete: Set<UUID> = []
 
     init(engine: SyncEngine, config: SyncConfig, store: LinkStore, scope: SyncScope, force: Bool, forcedLists: Set<String> = [],
@@ -168,13 +134,10 @@ final class SyncPass {
     // MARK: Run
 
     func run() async throws -> SyncReport {
-        // Both sides are read before anything is created, and nothing below these three reads throws. A pass that
-        // cannot read therefore ends here, having created nothing: creating a "New…" target first meant every failed
-        // pass made the project, area, tag or heading again, and lost the id of the one before.
+        // Both sides are read before anything is created: a pass that cannot read must create nothing, or each failure would make the target again.
         let refresh = try await things.refresh()
         snapshot = refresh.snapshot
         let lists = try await reminders.lists()
-        // A subtask is a part of its parent (it syncs as a checklist item), never a to-do of its own.
         let items = try await reminders.reminders(inLists: lists.map(\.id)).filter { $0.parentId == nil }
         await ensureTargets()
         for r in items {
@@ -209,7 +172,6 @@ final class SyncPass {
         store.links.removeAll { removedLinks.contains($0.id) }
         await recordCreatedSections()
         if isFull {
-            // Every link of a resumed list has now been looked at once: from the next pass on it syncs as usual.
             if report.failures == 0 { store.pausedMappings.subtract(resuming) }
             if backfillLog != nil { store.ledgerBackfilled = true }
             await cleanUpEmptyHeadingsAndSections(lists: lists)
@@ -232,8 +194,6 @@ final class SyncPass {
             let m = config.mappings[i]
             do {
                 let id: String
-                // The new container joins the snapshot read above (no second read that could fail), and the place it
-                // goes into must still be there: a heading in a deleted project would point at nothing.
                 switch m.mode {
                 case .project:
                     if let area = m.projectAreaId, snapshot.areas[area] == nil {
@@ -317,11 +277,6 @@ final class SyncPass {
         }
     }
 
-    /// A mapping whose target changed since it was linked (another project, project to area, to a
-    /// tag, ...) keeps its links: each linked to-do still in the old target moves to the new one.
-    /// Without this the links fell out of scope, the reminders were detached, and the new target got
-    /// duplicates. The old project/area/tag is left in place, never deleted. Unlinked items already in
-    /// the new target are paired by title afterwards (the changed signature makes it a first link).
     func migrateRetargetedMappings() async {
         for m in activeOrder {
             guard let target = m.targetId, let old = store.linkedMappings[m.id], old != signature(m),
@@ -332,8 +287,6 @@ final class SyncPass {
             oldMapping.mode = oldMode
             oldMapping.targetId = oldTargetId.isEmpty ? nil : oldTargetId
             if m.direction == .thingsToReminders {
-                // One way from Things: the app does not move to-dos there. Linked to-dos still in the old target fall
-                // out of the list's scope (their links are parked, both items stay), and the new target is linked by title.
                 let left = store.links.filter { link in
                     link.mappingId == m.id && (snapshot.tasks[link.thingsId].map { !$0.trashed && matches($0, oldMapping) && !matches($0, m) } ?? false)
                 }.count
@@ -352,7 +305,6 @@ final class SyncPass {
                 do {
                     switch m.mode {
                     case .project:
-                        // Keep the to-do under a same-named heading when both projects mirror sections.
                         if sectionsActive(m), let group = thingsGroup(task, oldMapping) {
                             newHeading = try await heading(titled: group, in: target, mappingId: m.id)
                             patch.placement = .heading(newHeading!)
@@ -360,7 +312,6 @@ final class SyncPass {
                             patch.placement = .project(target)
                         }
                     case .area:
-                        // Keep the to-do in a same-named project when the new area mirrors sections as projects.
                         if m.sectionsAreProjects, let group = thingsGroup(task, oldMapping) {
                             patch.placement = try await placement(forGroup: group, in: m)
                         } else {
@@ -398,17 +349,13 @@ final class SyncPass {
                                          why: "list \"\(m.listTitle)\" moved to \(m.mode.rawValue) \"\(targetName(m.mode, target))\"")
             }
             if failed {
-                // Leave the old signature so the next pass retries; skip the mapping now so links whose
-                // to-do did not move are not mistaken for items that left the list's scope.
                 activeById[m.id] = nil
                 activeOrder.removeAll { $0.id == m.id }
             }
         }
     }
 
-    /// Maps each in-scope Things to-do to the first matching mapping (config order).
     func buildThingsScope() {
-        // A heading mapping claims its to-dos before a project mapping of the same project does.
         let ordered = activeOrder.filter { $0.mode == .heading } + activeOrder.filter { $0.mode != .heading }
         for task in snapshot.tasks.values.sorted(by: { $0.id < $1.id }) {
             guard task.kind == .todo, !task.trashed, !task.isOccurrence else { continue }
@@ -417,8 +364,6 @@ final class SyncPass {
                 break
             }
         }
-        // An occurrence syncs on its own only when its template's rule cannot be copied to Reminders (the
-        // template pair carries every other repeating item); the template must be in a synced place too.
         for task in snapshot.tasks.values.sorted(by: { $0.id < $1.id }) {
             guard task.kind == .todo, !task.trashed, let tid = task.templateId, let template = snapshot.tasks[tid],
                   template.isTemplate, !template.trashed, thingsScope[tid] != nil, !templateSyncs(template) else { continue }
@@ -431,10 +376,6 @@ final class SyncPass {
 
     func matches(_ task: ThingsTask, _ m: ListMapping) -> Bool {
         guard taskMatches(task, m, in: snapshot) else { return false }
-        // `sectionsAsProjects`: a to-do loose in the area always belongs to the list. One in a project of the area
-        // belongs when the project mirrors a section (a reminder of the list is in a section of that name, or the app
-        // created the section or the project) or when the to-do is already linked through the list. Other projects
-        // of the area are the user's own and are left alone.
         guard m.sectionsAreProjects, task.projectId != nil || task.headingId != nil else { return true }
         guard let project = areaProject(of: task, m) else { return false }
         let state = mirrorState(m)
@@ -452,8 +393,6 @@ final class SyncPass {
         return state
     }
 
-    /// `sectionsAsProjects`: the project of the mapping's area a to-do is in (directly or under one of its headings).
-    /// Never a project some list targets, which syncs through that list.
     func areaProject(of task: ThingsTask, _ m: ListMapping) -> ThingsTask? {
         guard m.sectionsAreProjects, let target = m.targetId,
               let pid = task.projectId ?? task.headingId.flatMap({ snapshot.tasks[$0]?.projectId }),
@@ -462,8 +401,6 @@ final class SyncPass {
         return project
     }
 
-    /// The existing open project titled `title` in the area (case-insensitive, oldest first when duplicated), or a
-    /// new one, recorded in the ownership ledger so it is removed again once it is empty.
     func project(titled title: String, inArea area: String, mapping m: ListMapping) async throws -> String {
         guard let clean = Fingerprint.cleanGroup(title) else { throw ThingsCloudError.invalidChange(["empty project title"]) }
         let key = clean.lowercased()
@@ -484,9 +421,6 @@ final class SyncPass {
 
     func sectionsActive(_ m: ListMapping) -> Bool { m.mirrorsSections }
 
-    /// The title of the heading a to-do sits under in the mapping's project, or nil when it is directly in the
-    /// project (or its heading is trashed or belongs to another project). With `sectionsAsProjects`: the title of
-    /// the project of the area the to-do is in, or nil when it is loose in the area.
     func thingsGroup(_ task: ThingsTask, _ m: ListMapping) -> String? {
         if m.sectionsAreProjects { return Fingerprint.cleanGroup(areaProject(of: task, m)?.title) }
         guard sectionsActive(m), let target = m.targetId, let h = task.headingId, let heading = snapshot.tasks[h],
@@ -494,8 +428,6 @@ final class SyncPass {
         return Fingerprint.cleanGroup(heading.title)
     }
 
-    /// The existing heading titled `title` in the project (case-insensitive, oldest first when duplicated), or a new one.
-    /// A heading created here joins the snapshot, so later items in the pass reuse it.
     func heading(titled title: String, in project: String, mappingId: String) async throws -> String {
         guard let clean = Fingerprint.cleanGroup(title) else { throw ThingsCloudError.invalidChange(["empty heading title"]) }
         let key = clean.lowercased()
@@ -520,9 +452,6 @@ final class SyncPass {
         return .heading(try await heading(titled: group, in: target, mappingId: m.id))
     }
 
-    /// After a reminder write that asked for `wanted` (nil: no section), checks what RemCTL reports.
-    /// A section that cannot be removed is remembered (`stuckSection`), so the reminder still reading it is not
-    /// mistaken for a change; a section that did not take is recorded as it is, so the next pass retries it.
     func reconcileSection(_ fp: inout Fingerprint, wanted: String?, actual: String?, title: String) {
         let got = Fingerprint.cleanGroup(actual)
         if Fingerprint.groupKey(got) == Fingerprint.groupKey(wanted) { fp.stuckSection = nil; return }
@@ -549,20 +478,17 @@ final class SyncPass {
         return nil
     }
 
-    /// Restores parked links whose items are both back in a mapped place, and frees an item whose
-    /// parked partner no longer exists. Runs before existing links are processed, so a restored link
-    /// syncs whatever changed meanwhile against its old fingerprint (and follows a move to another list).
     func reattachParkedLinks() {
         var keep: [LinkRecord] = []
         let paused = config.pausedListIds
         for parked in store.parkedLinks {
-            if paused.contains(parked.mappingId) { keep.append(parked); continue }   // a paused list is left alone
+            if paused.contains(parked.mappingId) { keep.append(parked); continue }
             let task = snapshot.tasks[parked.thingsId].flatMap { $0.trashed ? nil : $0 }
             let reminder = findReminder(parked)
             switch (task, reminder) {
             case let (task?, reminder?):
                 let tm = thingsScope[task.id], rm = activeById[reminder.listId]?.id
-                guard tm != nil, rm != nil else { keep.append(parked); continue }   // still out of scope: stay parked
+                guard tm != nil, rm != nil else { keep.append(parked); continue }
                 var link = parked
                 link.reminderId = reminder.id
                 if activeById[link.mappingId] == nil { link.mappingId = tm! }
@@ -576,10 +502,8 @@ final class SyncPass {
                 store.detachedThingsIds.remove(parked.thingsId)
                 store.detachedReminderIds.remove(parked.reminderId)
             case (let task?, nil):
-                // A to-do whose reminder was removed because it sits in Someday (`syncSomeday` off) stays parked
-                // until it leaves Someday. Then it is freed here and gets a reminder again like a new item.
                 if task.inSomeday, activeById[parked.mappingId]?.syncSomeday == false { keep.append(parked); continue }
-                store.detachedThingsIds.remove(task.id)          // partner gone: sync as a new item
+                store.detachedThingsIds.remove(task.id)
             case (nil, let reminder?):
                 store.detachedReminderIds.remove(reminder.id)
                 store.detachedReminderIds.remove(parked.reminderId)
@@ -599,7 +523,6 @@ final class SyncPass {
 
     func processLink(_ link: LinkRecord) async {
         guard let mapping = activeById[link.mappingId], included(link) else { return }
-        // In a one-way list `source` is the side changes come from; nothing is ever written to it.
         let source = mapping.direction.source
         let reminder = findReminder(link)
         let task = snapshot.tasks[link.thingsId]
@@ -618,16 +541,11 @@ final class SyncPass {
             else { unlink(link, "reminder deleted (deletes are not propagated)") }
             return
         case (_, true):
-            // Stop in Things deletes the template for good and keeps a plain to-do for its next day: the pair carries
-            // on with that to-do. (A trashed template is still there and is a deletion, below.) Both of these write
-            // the reminder, so neither runs in a list that syncs one way from Reminders.
             if source != .reminders, link.repeatMode == .template, task == nil, let r = reminder, !r.completed,
                let plain = stoppedSuccessor(for: link, mapping: mapping) {
                 await continueStoppedPair(link, reminder: r, task: plain)
                 return
             }
-            // Things removes a to-do that was given a repeat with a first date in the future and keeps a new template:
-            // the pair moves to the template instead of the reminder being deleted.
             if source != .reminders, link.repeatMode == nil, let r = reminder, !r.completed,
                let template = successorTemplate(for: link, task: nil, mapping: mapping) {
                 await convertToTemplatePair(link, reminder: r, template: template)
@@ -642,18 +560,16 @@ final class SyncPass {
         }
         guard var reminder, var task else { return }
         var link = link
-        var repeatAdded = false   // the reminder was given its repeat since the last pass
+        var repeatAdded = false
 
         switch link.repeatMode {
         case .template:
             if !task.isTemplate, source == .reminders {
-                // One way from Reminders: the reminder keeps its repeat, and the to-do stands for its current occurrence.
                 link.repeatMode = .reminderRepeats
                 link.fingerprint.reminderRule = link.fingerprint.rule; link.fingerprint.rule = nil
                 replace(link)
                 log(.info, "\"\(reminder.title)\" no longer repeats in Things; the reminder keeps its repeat (this list syncs one way from Reminders)")
             } else if !task.isTemplate {
-                // The template stopped repeating: the reminder stops too, and the pair carries on as a plain one.
                 do {
                     reminder = try await reminders.update(id: reminder.id, patch: ReminderPatch(recurrence: .some(nil)))
                     link.repeatMode = nil; link.fingerprint.rule = nil
@@ -661,22 +577,15 @@ final class SyncPass {
                     log(.change, "Removed the repeat from reminder \"\(reminder.title)\": the Things to-do no longer repeats")
                 } catch { fail("Could not remove the repeat from \"\(title)\": \(error.localizedDescription)"); return }
             } else if !reminder.isRepeating, source != .things {
-                // (One way from Things, a reminder that lost its repeat is a change on the receiving side: ignored.)
-                // The reminder lost its repeat: the template is stopped as Things' own Stop does, and the pair carries
-                // on below as a plain one, on the template's open occurrence or, without one, on the to-do for its
-                // next day. A finished reminder (its last occurrence is done) and a template with no next day are
-                // left alone, as before.
                 guard !reminder.completed, task.nextDay != nil else { unlink(link, "the reminder no longer repeats"); return }
                 do { (link, task) = try await stopTemplate(link, template: task, reminder: reminder) }
                 catch { fail("Could not stop the repeat of \"\(title)\" in Things: \(error.localizedDescription)"); return }
             }
         case .reminderRepeats:
             if task.isRepeating { unlink(link, "the Things to-do became repeating"); return }
-            if !reminder.isRepeating { link.repeatMode = nil; replace(link) }   // stopped repeating: a plain pair now
+            if !reminder.isRepeating { link.repeatMode = nil; replace(link) }
         case nil:
-            // An item that was given a repeat after it was linked stays linked.
             if source != .reminders, task.isOccurrence, !reminder.completed, let template = successorTemplate(for: link, task: task, mapping: mapping) {
-                // Things moved the rule to a new template and made the linked to-do its first occurrence.
                 await convertToTemplatePair(link, reminder: reminder, template: template)
                 return
             }
@@ -686,9 +595,6 @@ final class SyncPass {
                 else if templateSyncs(task) { await convertToTemplatePair(link, reminder: reminder, template: task); return }
                 else { unlink(link, "the Things to-do repeats in a way Reminders cannot hold"); return }
             } else if reminder.isRepeating, !task.isOccurrence {
-                // The reminder was given a repeat: the to-do stands for the current occurrence. When the reminder moves
-                // on, the to-do is replaced (by a repeating to-do when Things can hold the rule). One way from Things
-                // the repeat is a change on the receiving side, and the pair stays a plain one.
                 if source != .things {
                     link.repeatMode = .reminderRepeats
                     repeatAdded = true
@@ -702,16 +608,12 @@ final class SyncPass {
         let rm = activeById[reminder.listId]?.id
         let tm = thingsScope[task.id]
         guard let rm, let tm else { unlink(link, "moved out of scope", park: true); return }
-        // `canceledBecomes` and `syncSomeday`: a plain pair's reminder is removed through the deletion path. Like any
-        // deletion this needs deletes to be propagated, a list that is not one way from Reminders, and a list that
-        // is not coming back from a pause; otherwise the pair syncs as usual.
         if link.repeatMode == nil, source != .reminders, !reminder.completed, propagatesDeletes(mapping), !resuming.contains(mapping.id) {
             if mapping.canceledBecomes == .deleted, task.status == .canceled, !link.fingerprint.completed {
                 deleteReasons[link.id] = "its Things to-do was canceled"
                 queueDelete(mapping.id, link.id, .deleteReminder(reminder.id), title)
                 return
             }
-            // Only a move to Someday that was seen happening: a to-do that was already there keeps its reminder.
             if !mapping.syncSomeday, task.inSomeday, link.fingerprint.thingsSomeday == false {
                 deleteReasons[link.id] = "its Things to-do moved to Someday"
                 parkAfterDelete.insert(link.id)
@@ -725,24 +627,20 @@ final class SyncPass {
         }
 
         var destination: ListMapping?
-        var movedThings = false   // true: the Things side must follow the reminder
+        var movedThings = false
         var movedReminder = false
-        // The list the pair is merged in when nothing moves it.
         var home = tm
         if tm != rm {
             let thingsMoved = tm != link.mappingId
             let reminderMoved = rm != link.mappingId
             let follow: Side?
             if let source {
-                // One way: only a move made on the source side is followed. A move on the receiving side is ignored,
-                // and the pair stays in the list its source item is in.
                 follow = (source == .reminders ? reminderMoved : thingsMoved) ? source : nil
                 if follow == nil { home = source == .reminders ? rm : tm }
             }
             else if thingsMoved && !reminderMoved { follow = .things }
             else if reminderMoved && !thingsMoved { follow = .reminders }
             else {
-                // Both moved: the later move wins. A tag-mode list moves a to-do by its tags.
                 var moved = task.modified(.placement)
                 if activeById[tm]?.mode == .tag || activeById[link.mappingId]?.mode == .tag, let tagged = task.modified(.tags) {
                     moved = max(moved ?? tagged, tagged)
@@ -761,7 +659,6 @@ final class SyncPass {
         var plan: MergePlan
         switch link.repeatMode {
         case .template:
-            // Title, notes and group merge as usual; due, completion and the rule are decided by the repeat logic.
             let (rEff, tEff) = neutralized(reminder: reminder, task: task, base: link.fingerprint)
             plan = merge(base: link.fingerprint, reminder: rEff, task: tEff, group: groupInput, mapping: mapping)
             plan.fingerprint.rule = link.fingerprint.rule
@@ -770,8 +667,6 @@ final class SyncPass {
             plan = reminderRepeatsPlan(link: link, reminder: reminder, task: task, group: groupInput, mapping: mapping,
                                        ruleEdited: repeatAdded)
         case .reminderRepeats, nil:
-            // (One way from Things a `.reminderRepeats` pair merges as a plain one: the reminder moving on is a
-            // change on the receiving side.)
             plan = merge(base: link.fingerprint, reminder: reminder, task: task, group: groupInput, mapping: mapping,
                          plain: link.repeatMode == nil)
         }
@@ -779,7 +674,6 @@ final class SyncPass {
             if movedReminder { plan.reminderPatch.listId = destination.id }
             if movedThings { applyPlacement(&plan.thingsPatch, task: task, old: activeById[tm], new: destination) }
             followAcrossMove(&plan, destination: destination, thingsMoves: movedThings, reminder: reminder, task: task)
-            // The pair is linked through the new list from here on.
             if let tag = alwaysTagIds[destination.id], !task.tagIds.contains(tag) {
                 plan.thingsPatch.addTagIds = (plan.thingsPatch.addTagIds ?? []) + [tag]
             }
@@ -812,9 +706,6 @@ final class SyncPass {
                 }
             }
             if plan.replaceThings {
-                // The reminder is on its next occurrence from here on. Save that before the Things writes that can still
-                // fail: with the old fingerprint the next pass would read the completed to-do as a new completion and
-                // complete the reminder again, skipping an occurrence.
                 var checkpoint = updated
                 checkpoint.fingerprint.due = (advancedReminder ?? reminder).due
                 checkpoint.awaitingReplacement = true
@@ -857,17 +748,14 @@ final class SyncPass {
         }
     }
 
-    /// A pair that changes mapping carries its group across: the follower takes the leader's group in the new list.
     func followAcrossMove(_ plan: inout MergePlan, destination: ListMapping, thingsMoves: Bool, reminder: ReminderItem, task: ThingsTask) {
         plan.fingerprint.stuckSection = nil
         guard sectionsActive(destination) else { plan.fingerprint.group = nil; return }
         if thingsMoves {
-            // The to-do follows the reminder: it lands under the heading named like the reminder's section.
             let group = Fingerprint.cleanGroup(reminder.section)
             plan.thingsGroup = .some(group)
             plan.fingerprint.group = group
         } else {
-            // The reminder follows the to-do: it takes the section named like the to-do's heading.
             let group = thingsGroup(task, destination)
             if let group, !groceryLists.contains(destination.id) { plan.reminderPatch.section = .some(group) }
             plan.fingerprint.group = groceryLists.contains(destination.id) ? nil : group
@@ -883,8 +771,6 @@ final class SyncPass {
     func propagatesDeletes(_ m: ListMapping) -> Bool { m.propagateDeletes ?? config.propagateDeletes }
     func writesChecklists(_ m: ListMapping?) -> Bool { m?.syncChecklists ?? config.syncChecklists }
 
-    /// The rule of a one-way list, applied to a finished plan: nothing is written to the source side. The decisions
-    /// in `merge` already leave the source alone; this is the one place that guarantees it for every kind of pair.
     func enforceDirection(_ plan: inout MergePlan, source: Side?) {
         switch source {
         case .reminders:
@@ -895,9 +781,6 @@ final class SyncPass {
         }
     }
 
-    /// Where a new to-do made from `r` starts in Things. A reminder with a due date starts on it. One without follows
-    /// the list's `undatedArriveAs`; `undatedDay` is the start day a Today arrival was given (kept in the fingerprint,
-    /// so that day is never taken for a due date).
     func arrival(of r: ReminderItem, in m: ListMapping) -> (when: DueDate?, someday: Bool, undatedDay: String?) {
         guard r.due == nil, !r.completed else { return (r.due, false, nil) }
         switch m.undatedArriveAs {
@@ -909,13 +792,11 @@ final class SyncPass {
         }
     }
 
-    /// True when `due` is today at or after the list's `eveningFromHour`.
     func eveningQualifies(_ due: DueDate?, _ m: ListMapping) -> Bool {
         guard let from = m.eveningFromMinutes, let due, let minutes = due.minutes else { return false }
         return due.day == days.day(Date()) && minutes >= from
     }
 
-    /// Puts the list's `alwaysTag` on a to-do that was just linked through it. A failure is logged and not retried.
     func addAlwaysTag(to t: ThingsTask, mapping m: ListMapping) async {
         guard let tag = alwaysTagIds[m.id], !t.tagIds.contains(tag) else { return }
         do {
@@ -953,33 +834,21 @@ final class SyncPass {
         return .things
     }
 
-    /// The side that changed `field` later (each side's own time for that field; see `SyncField`).
     func laterSide(_ field: SyncField, _ r: ReminderItem, _ t: ThingsTask) -> Side {
         laterSide(r.modified(field), t.modified(field))
     }
 
-    /// Per-field three-way merge. `base == nil` (first link) treats every differing field as a conflict.
-    /// A field both sides changed goes to the side that changed that field later.
-    /// `mapping` carries the list's preferences. In a one-way list only a change on the source side is copied: a
-    /// field only the receiver changed is left alone on both sides and the fingerprint keeps the source's value, so
-    /// the receiver's edit stays until the source changes that field. On a first link a source with no value (no due
-    /// date, not completed, no section) leaves the receiver's value alone.
-    /// `plain` is true for a pair that does not repeat: only then do the list's `dueMapsTo` and `eveningFromHour` apply.
     func merge(base: Fingerprint?, reminder r: ReminderItem, task t: ThingsTask, group: GroupInput? = nil,
                mapping: ListMapping? = nil, plain: Bool = false) -> MergePlan {
         let source = mapping?.direction.source
         var rf = Fingerprint(reminder: r, days: days)
         var tf = Fingerprint(things: t, days: days)
-        // `dueMapsTo` "deadline": the due date is the Things deadline, compared by day. The When is not read or written.
         let deadlineMode = plain && mapping?.dueMapsTo == .deadline
         if deadlineMode {
             rf.due = r.due.map { DueDate(day: $0.day) }
             tf.due = t.deadline.map { DueDate(day: $0) }
         }
-        // The stored due date means something only in the mode it was agreed in. After a change of mode the date is
-        // settled as on a first link: a missing date never replaces a real one.
         let dueBase = base.flatMap { ($0.dueIsDeadline ?? false) == deadlineMode ? $0 : nil }
-        // A to-do created in Today for a reminder with no due date: its start day is not a due date while it is as created.
         var undatedDay: String?
         if !deadlineMode, let day = dueBase?.undatedThingsDay, dueBase?.due == nil, t.startDate == day, t.reminderSeconds == nil {
             tf.due = nil; undatedDay = day
@@ -999,11 +868,6 @@ final class SyncPass {
             return tiebreak ?? laterSide(time, r, t)
         }
 
-        // First link (no base) is conservative: modification times are not comparable yet (RemCTL
-        // stamps every reminder "modified now" on its first poll), so an empty value never replaces
-        // a filled one, Things keeps its title casing and its (Markdown) notes when both have text,
-        // and completed beats open.
-        // Title
         let titleSide = decide("title", .title, equal: rf.title == tf.title,
                                rChanged: base.map { rf.title != $0.title } ?? true,
                                tChanged: base.map { tf.title != $0.title } ?? true,
@@ -1013,7 +877,6 @@ final class SyncPass {
         case .things: plan.reminderPatch.title = t.title; plan.fingerprint.title = tf.title
         case nil: if source == .things { plan.fingerprint.title = tf.title }
         }
-        // Due date. On first link a missing date never overrides a real one ("no due date" rule).
         var dueTiebreak: Side?
         if dueBase == nil { if rf.due == nil { dueTiebreak = .things } else if tf.due == nil { dueTiebreak = .reminders } }
         let dueSide = decide("due date", .due, equal: rf.due == tf.due,
@@ -1025,7 +888,6 @@ final class SyncPass {
             if deadlineMode { plan.thingsPatch.deadline = .some(rf.due?.day) } else { plan.thingsPatch.when = .some(r.due) }
             plan.fingerprint.due = rf.due
         case .things:
-            // A deadline has no time: the reminder keeps the time it has, on the new day.
             if deadlineMode { plan.reminderPatch.due = .some(tf.due.map { DueDate(day: $0.day, minutes: r.due?.minutes) }) }
             else { plan.reminderPatch.due = .some(t.due) }
             plan.fingerprint.due = tf.due
@@ -1033,7 +895,6 @@ final class SyncPass {
         }
         plan.fingerprint.dueIsDeadline = deadlineMode ? true : nil
         plan.fingerprint.undatedThingsDay = plan.fingerprint.due == nil ? undatedDay : nil
-        // This Evening (`eveningFromHour`): settled once per due date, and never for a date Things chose.
         plan.fingerprint.eveningFor = base?.eveningFor
         if plain, !deadlineMode, source != .things, let m = mapping, m.eveningFromMinutes != nil {
             if dueSide == .things {
@@ -1047,7 +908,6 @@ final class SyncPass {
             }
         }
         plan.fingerprint.thingsSomeday = t.inSomeday
-        // Completion
         let compSide = decide("completion", .completion, equal: !Fingerprint.completionDiffers(rf, tf),
                               rChanged: base.map { Fingerprint.completionDiffers(rf, $0) } ?? true,
                               tChanged: base.map { Fingerprint.completionDiffers(tf, $0) } ?? true,
@@ -1064,16 +924,12 @@ final class SyncPass {
             plan.fingerprint.completed = tf.completed; plan.fingerprint.completionDay = tf.completionDay
         case nil:
             if let source, Fingerprint.completionDiffers(rf, tf) {
-                // One way, and only the receiver differs: the fingerprint keeps the source's state.
                 let kept = source == .reminders ? rf : tf
                 plan.fingerprint.completed = kept.completed; plan.fingerprint.completionDay = kept.completionDay
             } else if plan.fingerprint.completionDay == nil {
-                // Equal: keep whichever side knows the completion day.
                 plan.fingerprint.completionDay = tf.completionDay
             }
         }
-        // Group (section <-> heading). Without section syncing the stored group is left alone. On first link a
-        // group beats none, and two different groups go to Things.
         plan.fingerprint.group = base?.group
         plan.fingerprint.stuckSection = base?.stuckSection
         if let g = group {
@@ -1088,8 +944,6 @@ final class SyncPass {
                 if let stuck = base?.stuckSection, Fingerprint.groupKey(stuck) == rk { rChanged = false }
                 var side: Side?
                 if g.remindersReadOnly {
-                    // Sections there are read-only: only Reminders can move things, and a missing section on first link says nothing.
-                    // (One way from Things nothing is written to Things, so such a move is ignored.)
                     if rChanged && !(firstLink && rg == nil) { if source != .things { side = .reminders } }
                     else if firstLink { plan.fingerprint.group = rg }
                 } else if rChanged || tChanged {
@@ -1121,14 +975,11 @@ final class SyncPass {
             let allowCompleted = isFirst && (m.includeCompletedOnFirstLink ?? config.includeCompletedOnFirstLink)
             let source = m.direction.source
 
-            // Every unlinked item of the list on each side, whatever this pass was started for.
             let taskPool = thingsScope.compactMap { (id, mid) -> ThingsTask? in
                 guard mid == m.id, !linkedThings.contains(id), !store.detachedThingsIds.contains(id) else { return nil }
                 return snapshot.tasks[id]
             }
             .filter { ($0.status == .open || allowCompleted) && !Fingerprint.normalize($0.title).isEmpty }
-            // A to-do in Someday is kept out of Reminders when the list says so, and a canceled one is not copied to a
-            // list that deletes the reminders of canceled to-dos.
             .filter { (m.syncSomeday || !$0.inSomeday) && !(m.canceledBecomes == .deleted && $0.status == .canceled) }
             .sorted { ($0.creationDate ?? .distantPast, $0.id) < ($1.creationDate ?? .distantPast, $1.id) }
             let reminderPool = remindersById.values
@@ -1137,12 +988,7 @@ final class SyncPass {
                 .sorted { ($0.lastModified ?? .distantPast, $0.id) < ($1.lastModified ?? .distantPast, $1.id) }
 
             let failuresBefore = report.failures
-            // Unlinked items with the same title on both sides are paired, never copied. On a first link that is how
-            // turning a list on avoids duplicates. Later it catches a partner whose creation landed although the pass
-            // lost track of it (a lost answer, a failed follow-up step, a quit mid-pass): without it the next pass
-            // would copy both items again and leave two of each.
             var byTitle: [String: [ReminderItem]] = [:]
-            // A repeating reminder only pairs with a template, a plain one only with a non-template.
             func key(_ title: String, repeating: Bool) -> String { Fingerprint.normalize(title).lowercased() + (repeating ? "\u{1F}rep" : "") }
             for r in reminderPool { byTitle[key(r.title, repeating: r.isRepeating), default: []].append(r) }
             var pairedTasks: Set<String> = [], pairedReminders: Set<String> = []
@@ -1154,10 +1000,8 @@ final class SyncPass {
                 pairedReminders.insert(r.id); pairedTasks.insert(t.id)
                 if t.isTemplate { await pairTemplate(reminder: r, task: t, mapping: m) } else { await pair(reminder: r, task: t, mapping: m) }
             }
-            // New partners are only made for what this pass covers.
             let taskCandidates = taskPool.filter { !pairedTasks.contains($0.id) && (isFull || targetedIds.contains($0.id)) }
             let reminderCandidates = isFull || remindersChanged ? reminderPool.filter { !pairedReminders.contains($0.id) } : []
-            // One way, an item made on the receiving side gets no partner and stays unlinked.
             if source != .things { for r in reminderCandidates { await createThings(from: r, mapping: m, target: target) } }
             if source != .reminders { for t in taskCandidates { await createReminder(from: t, mapping: m) } }
 
@@ -1211,7 +1055,6 @@ final class SyncPass {
             var start = arrival(of: r, in: m)
             var deadline: String?
             if m.dueMapsTo == .deadline, let due = r.due {
-                // The due date is the deadline, and the to-do starts where a reminder with no due date would.
                 deadline = due.day
                 var undated = r
                 undated.due = nil
@@ -1254,16 +1097,12 @@ final class SyncPass {
             var fingerprint = copied
             fingerprint.group = Fingerprint.cleanGroup(group)
             if deadlineMode { fingerprint.due = due; fingerprint.dueIsDeadline = true }
-            // Things chose this date, so the This Evening rule leaves the to-do where it is.
             else if eveningQualifies(due, m) { fingerprint.eveningFor = due }
             fingerprint.thingsSomeday = t.inSomeday
             if done, !r.completed {
-                // The reminder exists but could not be completed: record it as open, so the next pass completes it.
                 fingerprint.completed = false; fingerprint.completionDay = nil
             }
             if active {
-                // Record the section the reminder really has: a section that did not take (or a grocery
-                // category) must not look like a later change on the Reminders side.
                 let actual = Fingerprint.cleanGroup(r.section)
                 if Fingerprint.groupKey(actual) != Fingerprint.groupKey(group) { fingerprint.group = actual }
                 if wanted != nil, Fingerprint.groupKey(actual) != Fingerprint.groupKey(wanted) {
@@ -1282,14 +1121,11 @@ final class SyncPass {
 
     // MARK: Ownership ledger cleanup
 
-    /// Removes a container this app created once nothing is left in it: projects and headings go to the Trash,
-    /// areas and tags are deleted. Containers the user made (not in the ledger) and containers a mapping still
-    /// targets are never touched.
     @discardableResult
     func removeOwnedIfEmpty(_ kind: OwnedThingsContainer.Kind, id: String, why: String) async -> Bool {
         guard let entry = store.ownedThings.first(where: { $0.id == id && $0.kind == kind }) else { return false }
         guard snapshot.exists(kind, id: id) else {
-            store.ownedThings.removeAll { $0.id == id }   // already gone: nothing left to track
+            store.ownedThings.removeAll { $0.id == id }
             return false
         }
         guard !config.targetIds().contains(id), snapshot.isEmpty(kind, id: id) else { return false }
@@ -1314,20 +1150,13 @@ final class SyncPass {
         }
     }
 
-    /// End of a full pass: trash app-created headings that hold no to-dos and delete app-created Reminders
-    /// sections that hold no reminders. Both are re-read first, because this pass's own writes are not in the
-    /// snapshots. Skipped after any failure, so a half-finished move never looks like an empty container.
     func cleanUpEmptyHeadingsAndSections(lists: [ReminderList]) async {
         guard report.failures == 0 else { return }
-        // Every container this app created that no list targets any more (a list re-pointed elsewhere,
-        // removed, or items moved out by hand) and that is empty goes too, so settings changes leave no
-        // remnants. removeOwnedIfEmpty refuses targeted, non-empty, and user-created containers.
         if !store.ownedThings.isEmpty, let fresh = try? await things.refresh() {
             snapshot = fresh.snapshot
             let paused = config.pausedListIds
-            // A tag made for a reminder tag (`createMissingTags`) stays while a reminder still carries that tag.
             let reminderTags = config.createMissingTags ? Set(remindersById.values.flatMap(\.tags).map(TagEnvironment.key)) : []
-            for entry in store.ownedThings where !paused.contains(entry.mappingId) {   // a paused list is left alone
+            for entry in store.ownedThings where !paused.contains(entry.mappingId) {
                 if entry.kind == .tag, reminderTags.contains(TagEnvironment.key(entry.title)) { continue }
                 let sectionProject = entry.kind == .project && (activeById[entry.mappingId]?.sectionsAreProjects ?? false)
                 await removeOwnedIfEmpty(entry.kind, id: entry.id,
@@ -1358,10 +1187,6 @@ final class SyncPass {
     // MARK: Deletions
 
     func runDeletions(linksAtStart: [LinkRecord]) async {
-        // The count limit holds for the pass as a whole (three lists losing ten items each is thirty deletions) as well
-        // as per list; the fraction is per list and only applies to more than `fractionExemptDeletions` deletions, so
-        // deleting 2 of 4 items in a short list goes through.
-        // Deletions the user confirmed for a list do not count against the other lists.
         let overall = pendingDeletes.filter { !forcedLists.contains($0.key) }.values.reduce(0) { $0 + $1.count }
         for (mappingId, items) in pendingDeletes.sorted(by: { $0.key < $1.key }) {
             let total = linksAtStart.filter { $0.mappingId == mappingId }.count
@@ -1390,7 +1215,6 @@ final class SyncPass {
                         report.deletedInReminders += 1
                         log(.change, "Deleted reminder \"\(item.title)\" (\(deleteReasons[item.linkId] ?? "Things to-do was deleted"))")
                         if parkAfterDelete.contains(item.linkId), let link = store.links.first(where: { $0.id == item.linkId }) {
-                            // Parked with its to-do, so nothing pairs or copies the to-do while it is in Someday.
                             store.parkedLinks.append(link)
                             store.detachedThingsIds.insert(link.thingsId)
                         }

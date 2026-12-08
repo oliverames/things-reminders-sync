@@ -1,17 +1,12 @@
 import Foundation
 
-/// Deletions in one list that the safety limit held back, for the menu and the Lists tab.
 public struct HeldDeletions: Sendable, Equatable, Identifiable {
     public static let maxTitles = 5
 
-    /// The Reminders list id (the mapping id).
     public var mappingId: String
     public var listTitle: String
-    /// Reminders waiting to be deleted (their Things to-dos are gone).
     public var remindersToDelete: Int
-    /// Things to-dos waiting to move to the Trash (their reminders are gone).
     public var todosToTrash: Int
-    /// Up to `maxTitles` titles of the items waiting, in pass order.
     public var titles: [String]
 
     public var id: String { mappingId }
@@ -23,10 +18,8 @@ public struct HeldDeletions: Sendable, Equatable, Identifiable {
         self.titles = Array(titles.prefix(Self.maxTitles))
     }
 
-    /// "12 deletions waiting in Family"
     public var summary: String { "\(count) \(count == 1 ? "deletion" : "deletions") waiting in \(listTitle)" }
 
-    /// "Delete 9 reminders and move 3 to-dos to the Trash"
     public var detail: String {
         var parts: [String] = []
         if remindersToDelete > 0 { parts.append("delete \(remindersToDelete) \(remindersToDelete == 1 ? "reminder" : "reminders")") }
@@ -35,7 +28,6 @@ public struct HeldDeletions: Sendable, Equatable, Identifiable {
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
-    /// The confirmation text: what will happen, then the titles, then how many more there are.
     public var confirmationMessage: String {
         var lines = ["\(detail) in \(listTitle). The safety limit held these back because so many went at once."]
         if !titles.isEmpty {
@@ -46,8 +38,6 @@ public struct HeldDeletions: Sendable, Equatable, Identifiable {
         return lines.joined(separator: "\n")
     }
 
-    /// The held lists after a pass. A list the pass held again takes its new entry; a list whose deletions were forced
-    /// is cleared; a clean full pass clears everything (the deletions are no longer pending); otherwise entries stay.
     public static func merged(_ current: [HeldDeletions], report: SyncReport, forcedAll: Bool, forcedLists: Set<String>,
                               fullPass: Bool) -> [HeldDeletions] {
         let fresh = Set(report.heldDeletions.map(\.mappingId))

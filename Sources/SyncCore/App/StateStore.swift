@@ -1,6 +1,5 @@
 import Foundation
 
-/// JSON persistence under `~/Library/Application Support/ThingsRemindersSync/`, written atomically.
 public struct StateStore: Sendable {
     public static let logLimit = 500
     public let directory: URL
@@ -18,7 +17,6 @@ public struct StateStore: Sendable {
     public func loadLinks() -> LinkStore { load(LinkStore.self, "links.json") ?? LinkStore() }
     public func saveLinks(_ links: LinkStore) throws { try save(links, "links.json") }
 
-    /// Newest entry first.
     public func loadLog() -> [SyncLogEntry] { load([SyncLogEntry].self, "log.json") ?? [] }
     public func saveLog(_ log: [SyncLogEntry]) throws { try save(Array(log.prefix(Self.logLimit)), "log.json") }
 

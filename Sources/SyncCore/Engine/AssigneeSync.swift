@@ -1,20 +1,12 @@
 import Foundation
 
-// Assignee tags (docs/SPEC.md, "Assignee tags"): a linked to-do carrying a tag named in `ListMapping.assigneeTags`
-// assigns its reminder to the mapped sharee. Things to Reminders only: RemCTL shows no assignment in any read.
-
 extension SyncPass {
-    /// The sharee the to-do's tags ask for: the first key of the map, in sorted key order, whose tag the to-do
-    /// carries (tag titles match without case, as in tag sync). `several` is true when more than one key matched.
     func wantedAssignee(_ task: ThingsTask, _ m: ListMapping) -> (sharee: String?, several: Bool) {
         let carried = Set(task.tagIds.compactMap { snapshot.tags[$0]?.title }.map(TagEnvironment.key))
         let matches = m.assigneeTags.keys.sorted().filter { carried.contains(TagEnvironment.key(m.assigneeTags[$0] ?? "")) }
         return (matches.first, matches.count > 1)
     }
 
-    /// Writes the assignment when it differs from the last one written, and carries the two fingerprint fields over.
-    /// A failed write (the list is not shared, say) is logged once and tried again only when the to-do's tags or the
-    /// wanted sharee change. Never writes in a list that is one-way from Reminders.
     func syncAssignee(base: Fingerprint, fingerprint fp: inout Fingerprint, reminderId: String, reminder: ReminderItem,
                       task: ThingsTask, mapping m: ListMapping?) async {
         fp.assignee = base.assignee

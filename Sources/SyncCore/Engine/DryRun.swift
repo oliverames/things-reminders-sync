@@ -1,6 +1,5 @@
 import Foundation
 
-/// The writes one dry-run pass would make, in order. `echo` receives each line as it is planned.
 public final class DryRunPlan: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [String] = []
@@ -12,25 +11,17 @@ public final class DryRunPlan: @unchecked Sendable {
 
 public struct DryRunResult: Sendable {
     public var report: SyncReport
-    /// One line per write the pass would have sent. Empty when the next real full pass would change nothing.
     public var writes: [String]
 }
 
-/// One full pass against real data with every write recorded instead of sent, for `trs-admin dry-run`.
-/// It reads what the app's full pass reads: the same engine, the same saved links (ledger, owned sections, paused
-/// mappings), and a RemCTL backend set up from the config exactly as `SyncCoordinator` sets up its own, so sections are
-/// read for the lists that mirror them. Nothing is written or saved.
 public enum DryRun {
-    /// A RemCTL backend for a dry run: it reads the app's observed stamps and never saves them.
     public static func remindersBackend(executablePath: String?) -> RemCTLReminders {
         RemCTLReminders(executablePath: executablePath, savesObservedState: false)
     }
 
-    /// `backfillLog` is the app's saved log, passed like the coordinator passes it: only until the ledger backfill ran.
     public static func run(config: SyncConfig, links: LinkStore, things: any ThingsBackend, reminders: any RemindersBackend,
                            forceDeletions: Bool = false, log: [SyncLogEntry] = [],
                            echo: (@Sendable (String) -> Void)? = nil) async throws -> DryRunResult {
-        // Without this the backend reads no sections, and every sectioned reminder looks unsectioned.
         if let remctl = reminders as? RemCTLReminders { await remctl.apply(config) }
         let plan = DryRunPlan(echo: echo)
         let engine = SyncEngine(things: DryRunThings(real: things, plan: plan), reminders: DryRunReminders(real: reminders, plan: plan))
@@ -39,9 +30,6 @@ public enum DryRun {
         return DryRunResult(report: report, writes: plan.lines)
     }
 }
-
-/// Dry-run backends: reads go to the real service, writes are recorded and never sent.
-/// Created items get placeholder ids, so later steps in the same pass can refer to them.
 
 actor DryRunThings: ThingsBackend {
     let real: any ThingsBackend
@@ -75,9 +63,7 @@ actor DryRunReminders: RemindersBackend {
     let real: any RemindersBackend
     private var seen: [String: ReminderItem] = [:]
     private var next = 0
-    /// Reminders the plan deletes. Later reads in the same pass leave them out, as a real pass would see.
     private var deleted: Set<String> = []
-    /// Reminders the plan creates or changes, as they would read back.
     private var planned: [String: ReminderItem] = [:]
     private let plan: DryRunPlan
     init(real: any RemindersBackend, plan: DryRunPlan) { self.real = real; self.plan = plan }

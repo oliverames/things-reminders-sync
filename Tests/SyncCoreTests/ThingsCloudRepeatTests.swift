@@ -10,7 +10,6 @@ struct ThingsCloudTemplateTests {
         let project = ThingsID.generate()
         let cloud = FakeThingsCloud(items: [projectItem(project)], head: 10)
         let client = cloud.client()
-        // A plain create gives the reference key set (every key the app writes for a to-do).
         let plainId = try await client.createTodo(ThingsTodoDraft(title: "plain", placement: .project(project)))
         let plainKeys = Set(try #require(try cloud.commitBody(0)[plainId]?["p"]?.object).keys)
 
@@ -51,7 +50,6 @@ struct ThingsCloudTemplateTests {
         #expect(cloud.commits.isEmpty)
     }
 
-    // The template of the 2026-11-09 samples (docs/RECURRENCE.md): daily from Mon 2026-11-09, next day Tue 2026-11-10.
     private static let sampledDaily: JSONValue = ["of": [["dy": 0]], "rrv": 4, "tp": 0, "ts": 0, "fu": 16, "ia": 1_794_182_400, "fa": 1,
                                                   "sr": 1_794_182_400, "rc": 0, "ed": 64_092_211_200]
     private func sampledTemplate(_ id: String, project: String, _ extra: [String: JSONValue] = [:]) -> JSONValue {
@@ -64,7 +62,6 @@ struct ThingsCloudTemplateTests {
         let cloud = FakeThingsCloud(items: [projectItem(project), sampledTemplate(tpl, project: project)])
         let client = cloud.client()
         _ = try await client.refresh()
-        // Daily changed to weekly on Tuesday, the template's next day, as in the sampled edit.
         try await client.updateTodo(id: tpl, patch: ThingsTodoPatch(recurrence: RepeatRule(frequency: .weekly, weekdays: [2])))
         let body = try cloud.commitBody()
         // Things wrote: {"t":1,"e":"Task7","p":{"md":<now>,"rr":{...}}}. `sr` is the old rule's, `ia` the template's `tir`.
@@ -89,7 +86,6 @@ struct ThingsCloudTemplateTests {
     }
 
     @Test func ruleEditThatMovesTheNextDayWritesTheTimeOnlyWhenItChanges() async throws {
-        // `ato` with a rule edit is the app's own combination: only when the reminder time changes in the same edit.
         let project = ThingsID.generate(), tpl = ThingsID.generate()
         let cloud = FakeThingsCloud(items: [projectItem(project), sampledTemplate(tpl, project: project, ["ato": 32400])])
         let client = cloud.client()
@@ -121,7 +117,6 @@ struct ThingsCloudTemplateTests {
         let body = try cloud.commitBody()
         #expect(Set(body.keys) == [newId, open, tpl], "the plain to-do, the open occurrence and the template; nothing else")
 
-        // The create Things 3.24.2 wrote, verbatim, with this test's clock for `cd` and its project for `pr`.
         let sampled = try JSONValue.parse(Data(#"""
         {"tp":0,"sr":1794268800,"dds":null,"rt":[],"rmd":null,"ss":0,"tr":false,"dl":[],"icp":false,"st":2,"ar":[],"tt":"Repeat edit sample","do":0,"lai":null,"tir":1794268800,"tg":[],"agr":[],"ix":0,"cd":1794274999.166278,"lt":true,"icc":0,"ti":0,"md":null,"dd":null,"ato":null,"nt":{"_t":"tx","ch":0,"v":"","t":1},"icsd":null,"pr":["XN4eGArARmEF2vzS84p12i"],"rp":null,"acrd":null,"sp":null,"sb":0,"rr":null,"xx":{"sn":{},"_t":"oo"}}
         """#.utf8))
@@ -131,10 +126,8 @@ struct ThingsCloudTemplateTests {
         #expect(body[newId] == ["t": 0, "e": "Task6", "p": .object(expected)])
         // {"t":1,"e":"Task7","p":{"rt":[]}}: detached, with no `md`.
         #expect(body[open] == ["t": 1, "e": "Task6", "p": ["rt": []]])
-        // {"t":2,"e":"Task7","p":{}}
         #expect(body[tpl] == ["t": 2, "e": "Task6", "p": [:]])
 
-        // The local database agrees: no template, two plain to-dos, and the template's last next day is remembered.
         let snapshot = try await client.refresh().snapshot
         #expect(snapshot.tasks[tpl] == nil && snapshot.removedTemplates[tpl] == "2026-11-10")
         let plain = try #require(snapshot.tasks[newId])
@@ -156,7 +149,6 @@ struct ThingsCloudTemplateTests {
     }
 
     @Test func stopOnATemplateWithNotesATagAndChecklistItemsWritesTheSampledCommit() async throws {
-        // Second sampling session ("Stop sample B"): notes, one tag, two checklist items, one open occurrence.
         let project = "JVH7o2GV7gnw7YsLPKuCZP", tag = "H96sVJwE7VJveAnv7itmux", tpl = "42z5x6HRuXwRLnakSF6teh"
         let one = "TKnz93jLYf8GVtyVrDmG5e", two = "JSvw5KYxebS5HuDk6u2jz1", occurrence = "2ERKk97mjgwvtiBNL8cYVZ"
         func item(_ id: String, _ title: String, _ ix: Double, _ extra: [String: JSONValue] = [:]) -> JSONValue {
@@ -177,12 +169,10 @@ struct ThingsCloudTemplateTests {
         let newOne = try #require(result.checklistIds[one]), newTwo = try #require(result.checklistIds[two])
         #expect(Set(body.keys) == [result.todoId, newOne, newTwo, one, two, occurrence, tpl])
 
-        // The to-do: the first Stop sample's create with the title, tag, notes (and their checksum) and project of sample B.
         let sampledTodo = try JSONValue.parse(Data(#"""
         {"tp":0,"sr":1794268800,"dds":null,"rt":[],"rmd":null,"ss":0,"tr":false,"dl":[],"icp":false,"st":2,"ar":[],"tt":"Stop sample B","do":0,"lai":null,"tir":1794268800,"tg":["H96sVJwE7VJveAnv7itmux"],"agr":[],"ix":0,"cd":1794186000,"lt":true,"icc":0,"ti":0,"md":null,"dd":null,"ato":null,"nt":{"t":1,"ch":2335530048,"v":"Sample **notes**","_t":"tx"},"icsd":null,"pr":["JVH7o2GV7gnw7YsLPKuCZP"],"rp":null,"acrd":null,"sp":null,"sb":0,"rr":null,"xx":{"sn":{},"_t":"oo"}}
         """#.utf8))
         #expect(body[result.todoId] == ["t": 0, "e": "Task6", "p": sampledTodo])
-        // The checklist items as sampled, with this test's clock for `cd` (the same `cd` as the to-do) and its new to-do in `ts`.
         func sampledItem(_ json: String) throws -> JSONValue {
             var p = try #require(try JSONValue.parse(Data(json.utf8)).object)
             p["cd"] = 1_794_186_000
@@ -191,7 +181,6 @@ struct ThingsCloudTemplateTests {
         }
         #expect(body[newOne] == (try sampledItem(#"{"ix":0,"cd":1794276623.623518,"ts":["UigGY7zyRphxNeq29WvYSn"],"sp":null,"ss":0,"xx":{"sn":{},"_t":"oo"},"tt":"One","md":null,"lt":true}"#)))
         #expect(body[newTwo] == (try sampledItem(#"{"lt":true,"cd":1794276623.623518,"ts":["UigGY7zyRphxNeq29WvYSn"],"sp":null,"ss":0,"xx":{"sn":{},"_t":"oo"},"md":null,"tt":"Two","ix":1}"#)))
-        // The template's own items, the open occurrence and the template, as sampled.
         #expect(body[one] == ["t": 2, "e": "ChecklistItem3", "p": [:]] && body[two] == ["t": 2, "e": "ChecklistItem3", "p": [:]])
         #expect(body[occurrence] == ["t": 1, "e": "Task6", "p": ["rt": []]])
         #expect(body[tpl] == ["t": 2, "e": "Task6", "p": [:]])
@@ -230,23 +219,19 @@ struct ThingsCloudTemplateTests {
         let todo = "7FxH2V7SdsAwEvq59evaxb", tpl = "LFwb2zkVA7nCqRm1BMEfkk", plain = "BZyaBocoogxB7WEcbQT7r", project = "XN4eGArARmEF2vzS84p12i"
         var db = ThingsDatabase()
         db.apply([todo: ThingsChange(t: 0, e: "Task7", p: ["tt": "Repeat edit sample", "tp": 0, "ss": 0, "tr": false, "pr": [.string(project)]])])
-        // To-do made repeating: it becomes today's occurrence and a new template holds the rule.
         db.apply([todo: ThingsChange(t: 1, e: "Task7", p: ["tir": 1_794_182_400, "md": 1_794_274_843.075597, "rt": [.string(tpl)], "sr": 1_794_182_400])])
         db.apply([tpl: ThingsChange(t: 0, e: "Task7", p: ["sr": nil, "rt": [], "ss": 0, "tr": false, "st": 2, "tt": "Repeat edit sample",
                                                            "tir": 1_794_268_800, "icc": 1, "icsd": 1_794_268_800, "md": 1_794_274_843.07671,
                                                            "rr": Self.sampledDaily, "pr": [.string(project)]])])
         #expect(db.snapshot.tasks[todo]?.isOccurrence == true && db.snapshot.tasks[todo]?.templateId == tpl)
         #expect(db.snapshot.tasks[tpl]?.isTemplate == true && db.snapshot.tasks[tpl]?.recurrence == RepeatRule(frequency: .daily))
-        // Rule edited to weekly on Tuesday.
         db.apply([tpl: ThingsChange(t: 1, e: "Task7", p: ["md": 1_794_274_921.023453, "rr": [
             "of": [["wd": 2]], "rrv": 4, "tp": 0, "ts": 0, "fu": 256, "ia": 1_794_268_800, "fa": 1, "sr": 1_794_182_400, "rc": 0, "ed": 64_092_211_200]])])
         #expect(db.snapshot.tasks[tpl]?.recurrence == RepeatRule(frequency: .weekly, weekdays: [2]) && db.snapshot.tasks[tpl]?.nextDay == "2026-11-10")
-        // Paused and resumed: still a template, never a deletion.
         db.apply([tpl: ThingsChange(t: 1, e: "Task7", p: ["icp": true, "md": 1_794_274_947.122859])])
         #expect(db.snapshot.tasks[tpl]?.isTemplate == true && db.snapshot.tasks[tpl]?.trashed == false && db.snapshot.removedTemplates.isEmpty)
         db.apply([tpl: ThingsChange(t: 1, e: "Task7", p: ["icp": false, "md": 1_794_274_971.49046])])
         #expect(db.snapshot.tasks[tpl]?.isTemplate == true)
-        // Stopped: one commit with three entries.
         db.apply([
             plain: ThingsChange(t: 0, e: "Task7", p: ["tp": 0, "sr": 1_794_268_800, "rt": [], "ss": 0, "tr": false, "st": 2, "tt": "Repeat edit sample",
                                                        "tir": 1_794_268_800, "cd": 1_794_274_999.166278, "lt": true, "md": nil, "icsd": nil,

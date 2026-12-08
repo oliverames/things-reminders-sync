@@ -1,12 +1,9 @@
 import Foundation
 
-/// A repeat rule both apps can hold (docs/RECURRENCE.md). Conversions to and from each app's wire format
-/// live next to that app's code and return nil when the rule cannot be represented exactly.
 public struct RepeatRule: Codable, Hashable, Sendable {
     public enum Frequency: String, Codable, Sendable { case daily, weekly, monthly, yearly }
 
     public struct NthWeekday: Codable, Hashable, Sendable, Comparable {
-        /// 1...5, or -1 for the last.
         public var ordinal: Int
         /// 0 Sunday ... 6 Saturday (Things numbering; EventKit is this plus 1).
         public var weekday: Int
@@ -16,24 +13,17 @@ public struct RepeatRule: Codable, Hashable, Sendable {
 
     public enum End: Codable, Hashable, Sendable {
         case never
-        /// Occurrences remaining (Reminders counts this down on every completion).
         case afterCount(Int)
-        /// Last day, `YYYY-MM-DD`.
         case until(String)
     }
 
     public var frequency: Frequency
-    /// Every N units, 1...999.
     public var interval: Int
-    /// Weekly: 0 Sunday ... 6 Saturday.
     public var weekdays: [Int]
-    /// Monthly/yearly: 1...31, or -1 for the last day.
     public var monthDays: [Int]
     public var nthWeekdays: [NthWeekday]
-    /// Yearly: 1...12.
     public var month: Int?
     public var end: End
-    /// Things only: repeat N units after the item is completed.
     public var afterCompletion: Bool
 
     public init(frequency: Frequency, interval: Int = 1, weekdays: [Int] = [], monthDays: [Int] = [],
@@ -45,15 +35,12 @@ public struct RepeatRule: Codable, Hashable, Sendable {
         self.month = month; self.end = end; self.afterCompletion = afterCompletion
     }
 
-    /// Comparison form: a remaining-occurrence count is masked, because Reminders counts it down on every
-    /// completion and that must not read as a rule edit.
     public var key: RepeatRule {
         var r = self
         if case .afterCount = r.end { r.end = .afterCount(0) }
         return r
     }
 
-    /// Shape and range check; both conversions use it.
     public var isWellFormed: Bool {
         guard (1...999).contains(interval), weekdays.allSatisfy({ (0...6).contains($0) }),
               monthDays.allSatisfy({ (1...31).contains($0) || $0 == -1 }),
@@ -75,8 +62,6 @@ public struct RepeatRule: Codable, Hashable, Sendable {
         }
     }
 
-    /// The first occurrence strictly after `day` (`YYYY-MM-DD`), or nil when the rule ends first or cannot be
-    /// computed (after-completion rules depend on when the item is completed). Weeks start on Sunday.
     public func nextOccurrence(after day: String) -> String? {
         guard !afterCompletion, isWellFormed, let d = RepeatCalendar.date(day) else { return nil }
         var found: Date?
@@ -160,7 +145,6 @@ enum RepeatCalendar {
     }
 
     static func add(days: Int, to date: Date) -> Date { calendar.date(byAdding: .day, value: days, to: date)! }
-    /// 0 Sunday ... 6 Saturday.
     static func weekday(_ date: Date) -> Int { calendar.component(.weekday, from: date) - 1 }
     static func yearMonth(_ date: Date) -> (Int, Int) {
         let c = calendar.dateComponents([.year, .month], from: date)

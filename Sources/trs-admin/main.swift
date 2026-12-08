@@ -1,10 +1,3 @@
-// Maintenance tool for Things Reminders Sync. Runs the app's own engine operations (the ones behind
-// the Settings confirmation dialogs) against the app's saved state. Quit the app first: both write
-// the same state files. Credentials come from the environment, never from the app's Keychain item.
-//
-//   THINGS_EMAIL=... THINGS_PASSWORD=... trs-admin remove-completed-copies
-//   THINGS_EMAIL=... THINGS_PASSWORD=... trs-admin teardown <listId> [--remove-copies] [--remove-mapping]
-//   THINGS_EMAIL=... THINGS_PASSWORD=... trs-admin dry-run   (one full pass; prints the writes it would make, saves nothing)
 import Foundation
 import SyncCore
 

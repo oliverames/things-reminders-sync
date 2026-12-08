@@ -2,10 +2,8 @@ import AppKit
 import SwiftUI
 import SyncCore
 
-/// The confirmation for deletions the safety limit is holding in one list. Used by the menu and the Lists tab.
 @MainActor
 enum HeldDeletionsPrompt {
-    /// Shows the count and titles. Returns true when the user chose to apply; "Not Now" leaves them held.
     static func confirm(_ held: HeldDeletions) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -13,7 +11,7 @@ enum HeldDeletionsPrompt {
         alert.informativeText = held.confirmationMessage
         let apply = alert.addButton(withTitle: "Apply Deletions")
         apply.hasDestructiveAction = true
-        apply.keyEquivalent = ""   // Return must not delete: Not Now is the default
+        apply.keyEquivalent = ""
         apply.setAccessibilityLabel("Apply \(held.count) deletions in \(held.listTitle)")
         let notNow = alert.addButton(withTitle: "Not Now")
         notNow.keyEquivalent = "\r"
@@ -28,7 +26,6 @@ enum HeldDeletionsPrompt {
     }
 }
 
-/// The notice in a list's row of the Lists tab.
 struct HeldDeletionsNotice: View {
     let held: HeldDeletions
     let coordinator: SyncCoordinator

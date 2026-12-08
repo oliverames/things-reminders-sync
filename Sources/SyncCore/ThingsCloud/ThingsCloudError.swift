@@ -1,17 +1,11 @@
 import Foundation
 
 public enum ThingsCloudError: Error, LocalizedError, Equatable {
-    /// The server answered 401: the email/password pair is wrong.
     case invalidCredentials
-    /// Any other non-success HTTP status, with the response body.
     case http(Int, String)
-    /// A change map failed validation and was never sent.
     case invalidChange([String])
-    /// An id (or the account) does not exist.
     case notFound(String)
-    /// A server response could not be decoded.
     case decoding(String)
-    /// The item changed in Things after the pass read it; the write was not sent and the next pass retries.
     case changedMeanwhile(String)
 
     public var errorDescription: String? {

@@ -3,7 +3,6 @@ import Testing
 @testable import SyncCore
 
 @Suite struct RemCTLSectionsTests {
-    /// A backend that reads sections for list 1 ("Work"), like the coordinator sets it up.
     private func backend(_ fake: FakeRemCTL) async -> RemCTLReminders {
         let b = makeBackend(fake)
         await b.setSectionLists(["1"])
@@ -16,7 +15,7 @@ import Testing
         await fake.put(FakeRemCTL.row(2, "Loose"))
         await fake.put(FakeRemCTL.row(3, "Other list", list: "Home", ["section": "Hidden"]))
         let items = try await backend(fake).reminders(inLists: ["1", "2"]).sorted { $0.id < $1.id }
-        #expect(items.map(\.section) == ["Errands", nil, nil])   // Home is not a section list: no section read
+        #expect(items.map(\.section) == ["Errands", nil, nil])
         #expect(await fake.cliCalls.filter { $0.first == "show" } == [["show", "--list-id", "1", "--completed", "--json"]])
     }
 
@@ -57,11 +56,9 @@ import Testing
         let calls = await fake.calls("create_reminder")
         #expect(calls[0]["section"] == "Errands" && calls[0]["new_section"] == nil && calls[0]["private"] == true)
         #expect(calls[1]["new_section"] == "Later" && calls[1]["section"] == nil && calls[1]["private"] == true)
-        // The section created for B is reused, not created twice, by the next reminder.
         _ = try await b.create(title: "C", notes: "", due: nil, completed: false, completionDate: nil, listId: "1", section: "later")
         let third = try #require(await fake.calls("create_reminder").last)
         #expect(third["section"] == "Later" && third["new_section"] == nil)
-        // No section: no private flag.
         _ = try await b.create(title: "D", notes: "", due: nil, completed: false, completionDate: nil, listId: "1", section: nil)
         #expect(try #require(await fake.calls("create_reminder").last)["private"] == nil)
     }
@@ -84,7 +81,7 @@ import Testing
         let b = await backend(fake)
         let item = try await b.update(id: "5", patch: ReminderPatch(section: .some(nil)))
         #expect(await fake.calls("update_reminder").isEmpty)
-        #expect(item.section == "Errands")   // how the engine notices that RemCTL cannot clear a section
+        #expect(item.section == "Errands")
     }
 
     @Test func groceryListsAreNeverWritten() async throws {
@@ -95,7 +92,6 @@ import Testing
         await b.setSectionLists(["3"])
         let lists = try await b.lists()
         #expect(lists.first { $0.id == "3" }?.isGroceries == true && lists.first { $0.id == "1" }?.isGroceries == false)
-        // Still read, so headings can mirror the categories.
         #expect(try await b.reminders(inLists: ["3"])[0].section == "Dairy")
         _ = try await b.create(title: "Eggs", notes: "", due: nil, completed: false, completionDate: nil, listId: "3", section: "Dairy")
         _ = try await b.update(id: "7", patch: ReminderPatch(section: .some("Produce")))
@@ -105,7 +101,6 @@ import Testing
     }
 
     @Test func copiedReminderCarriesTheNewId() async throws {
-        // RemCTL copies a reminder moved into a shared list and answers with the new id; later calls must use it.
         let fake = FakeRemCTL()
         await fake.put(FakeRemCTL.row(5, "X", list: "Work"))
         await fake.put(FakeRemCTL.row(55, "X", list: "Home"))
@@ -116,7 +111,6 @@ import Testing
     }
 }
 
-/// Answers `update_reminder` for one id as RemCTL does for a copying move: new id plus `oldId`.
 private struct Rerouting: RemCTLTransport {
     let base: FakeRemCTL, from: Int, to: Int
     func callTool(_ name: String, arguments: [String: JSONValue]) async throws -> JSONValue {
@@ -131,9 +125,6 @@ private struct Rerouting: RemCTLTransport {
     func setExecutablePath(_ path: String?) async {}
 }
 
-// Regression: with sections on, every 10 s poll ran `show` (~1.8 s) for every section list, which
-// for ten lists never finished before the next poll. Polls are export-only; passes read sections
-// only for lists that actually have some.
 @Suite struct RemCTLSectionCostTests {
     @Test func aSectionListWithNoSectionsNeedsNoShow() async throws {
         let fake = FakeRemCTL()

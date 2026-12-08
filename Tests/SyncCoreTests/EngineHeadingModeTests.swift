@@ -19,8 +19,8 @@ private func headingMapping(_ list: String, heading: String?, project: String? =
     #expect(r.createdInReminders == 1 && r.createdInThings == 1)
     #expect(await w.reminders.all(in: "L1").map(\.title).sorted() == ["From reminders", "Under heading"])
     let created = try #require(await w.things.all().first { $0.title == "From reminders" })
-    #expect(created.headingId == "H1")                                   // placement .heading(target)
-    #expect(await w.things.headingsCreated.isEmpty)                      // sections are ignored in heading mode
+    #expect(created.headingId == "H1")
+    #expect(await w.things.headingsCreated.isEmpty)
     #expect(await w.reminders.all(in: "L1").allSatisfy { $0.section == nil || $0.title == "From reminders" })
     #expect(try await w.sync().changeCount == 0)
 }
@@ -64,7 +64,6 @@ private func headingMapping(_ list: String, heading: String?, project: String? =
     await w.reminders.add(reminder("r1", "L1", "Nothing happens"))
     let r = try await w.sync()
     #expect(r.createdInThings == 0 && r.log.contains { $0.message.contains("no longer exists") })
-    // A project is not a heading.
     w.config.mappings[0].targetId = "P1"
     let again = try await w.sync()
     #expect(again.createdInThings == 0)
@@ -88,7 +87,7 @@ private func headingMapping(_ list: String, heading: String?, project: String? =
 
 @Test func headingMappingBeatsAProjectMappingOfTheSameProjectEvenListedLater() async throws {
     var w = World(lists: ["L1", "L2"], mappings: [
-        ListMapping(id: "L1", listTitle: "L1", mode: .project, targetId: "P1", targetTitle: "Proj"),   // listed first
+        ListMapping(id: "L1", listTitle: "L1", mode: .project, targetId: "P1", targetTitle: "Proj"),
         headingMapping("L2", heading: "H1"),
     ])
     await w.things.add(projectTask("P1"))
@@ -132,7 +131,7 @@ private func headingMapping(_ list: String, heading: String?, project: String? =
     let r = try await w.sync()
     #expect(r.unlinked == 0)
     for t in try await w.things.all() { #expect(t.projectId == "P2" && t.headingId == nil) }
-    #expect(await w.things.task("H1")?.trashed == false)               // old heading left in place
+    #expect(await w.things.task("H1")?.trashed == false)
     #expect(try await w.sync().changeCount == 0)
 }
 
@@ -161,7 +160,7 @@ private func headingMapping(_ list: String, heading: String?, project: String? =
     let t = try #require(await w.things.task("t1"))
     #expect(await w.things.task(try #require(t.headingId))?.projectId == "P2")
     #expect(await w.things.task(try #require(t.headingId))?.title == "Errands")
-    #expect(await w.reminders.item("r1")?.section == "Errands")        // not stripped by the move
+    #expect(await w.reminders.item("r1")?.section == "Errands")
     #expect(try await w.sync().changeCount == 0)
 }
 

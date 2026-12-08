@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// RemCTL 2.5.0 field fidelity: the export carries url, tags, flagged and subtask rows; private metadata is written
-// through update_reminder with `private: true`.
-
 @Suite struct RemCTLFieldReadingTests {
     @Test func exportRowsCarryLinkTagsFlagAndSubtasks() async throws {
         let fake = FakeRemCTL()
@@ -13,7 +10,6 @@ import Testing
         await fake.put(FakeRemCTL.row(3, "Child two", ["isSubtask": true, "parentID": 1, "completed": true]))
         await fake.put(FakeRemCTL.row(4, "Plain"))
         let items = try await makeBackend(fake).reminders(inLists: ["1"]).sorted { $0.id < $1.id }
-        // Subtask rows are never reminders of their own.
         #expect(items.map(\.id) == ["1", "4"])
         #expect(items[0].url == "https://example.com/a" && items[0].tags == ["Home", "Solo"] && items[0].flagged)
         #expect(items[0].subtasks == [ReminderSubtask(id: "2", title: "Child one"), ReminderSubtask(id: "3", title: "Child two", completed: true)])
@@ -83,7 +79,6 @@ import Testing
         #expect(calls[1]["private"] == true && calls[1]["unassign"] == true && calls[1]["assign"] == nil)
     }
 
-    /// Live on 2026-11-09, 5 of 7 tag writes read back stale right after the call although all had landed.
     @Test func aStaleReadAfterAPrivateWriteIsReread() async throws {
         let fake = FakeRemCTL()
         await fake.put(FakeRemCTL.row(5, "X"))
@@ -119,7 +114,6 @@ import Testing
         #expect(args["priority"] == "none" && args["private"] == nil)
         #expect(item.priority == .none)
         #expect(try await backend.update(id: "8", patch: ReminderPatch(priority: .high)).priority == .high)
-        // A priority change is a change the poll notices.
         var a = items[0], b = items[0]
         a.priority = .high; b.priority = .none
         #expect(RemCTLReminders.contentHash(a) != RemCTLReminders.contentHash(b))
@@ -139,7 +133,7 @@ import Testing
         await fake.put(FakeRemCTL.row(5, "X"))
         _ = try await makeBackend(fake).update(id: "5", patch: ReminderPatch(title: "Y", notes: "n"))
         let args = try #require(await fake.calls("update_reminder").first)
-        #expect(Set(args.keys) == ["reminder_id", "title", "notes"])   // no private, url, tags or flag: nothing else is touched
+        #expect(Set(args.keys) == ["reminder_id", "title", "notes"])
     }
 
     @Test func aTagWithACommaIsRefusedBeforeAnythingIsSent() async throws {

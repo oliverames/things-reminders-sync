@@ -6,10 +6,8 @@ struct OptionsTab: View {
     let coordinator: SyncCoordinator
     @State private var draft = SyncConfig()
     @State private var saving = false
-    /// Counts of completed copies, set while the user decides what to do with them (turning the toggle off).
     @State private var completedCopies: CompletedCopiesPreview?
 
-    /// Only the option fields; list mappings are edited on the Lists tab.
     private static func options(_ c: SyncConfig) -> [String] {
         ["\(c.pollSeconds)", "\(c.remindersPollSeconds)", "\(c.reconcileMinutes)",
          "\(c.includeCompletedOnFirstLink)", "\(c.propagateDeletes)", "\(c.syncChecklists)",
@@ -95,7 +93,6 @@ struct OptionsTab: View {
         }
         .onAppear { draft = coordinator.config }
         .onChange(of: coordinator.config) { old, new in
-            // Follow outside changes, but never discard edits the user has not saved yet.
             if Self.options(draft) == Self.options(old) { draft = new }
         }
     }

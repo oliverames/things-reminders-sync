@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// Native field mappings (docs/SPEC.md "Native field mappings"): dueMapsTo, priorityTag, eveningFromHour,
-// canceledBecomes, syncSomeday, createMissingTags.
-
 private func world(_ change: (inout ListMapping) -> Void = { _ in }) async -> World {
     var m = ListMapping(id: "L1", listTitle: "L1", mode: .project, targetId: "P1", targetTitle: "Proj")
     change(&m)
@@ -22,10 +19,9 @@ private func writes(_ w: World) async -> Int {
 
 private func clear(_ w: World) async { await w.reminders.clearPatches(); await w.things.clearRecords() }
 
-/// A second and third pass write nothing.
 private func expectQuiet(_ w: inout World, _ comment: Comment? = nil) async throws {
     await clear(w)
-    let before = await writes(w)   // deletions made earlier stay recorded in the fake
+    let before = await writes(w)
     for _ in 0..<2 {
         #expect(try await w.sync().changeCount == 0, comment)
         #expect(await writes(w) == before, comment)
@@ -64,7 +60,6 @@ struct DueMapsToTests {
         let link = try #require(w.links.links.first { $0.reminderId == "r1" })
         #expect(link.fingerprint.due == DueDate(day: "2026-12-01") && link.fingerprint.dueIsDeadline == true)
         try await expectQuiet(&w)
-        // The due time stays in Reminders only.
         #expect(await w.reminders.item("r1")?.due == DueDate(day: "2026-12-01", minutes: 14 * 60))
         #expect(await w.things.task(link.thingsId)?.startDate == nil)
     }
@@ -98,7 +93,6 @@ struct DueMapsToTests {
         try await w.sync()
         let tid = w.links.links[0].thingsId
 
-        // Things moves the deadline: the reminder moves to that day and keeps its time.
         await w.things.edit(tid) { $0.deadline = "2026-12-03" }
         await clear(w)
         try await w.sync()
@@ -106,7 +100,6 @@ struct DueMapsToTests {
         #expect(await w.things.updates.isEmpty)
         try await expectQuiet(&w)
 
-        // Reminders moves the due date: only the deadline is written.
         await w.reminders.edit("r1") { $0.due = DueDate(day: "2026-12-10", minutes: 9 * 60) }
         try await w.sync()
         let patch = try #require(await w.things.updates.first?.1)
@@ -114,12 +107,10 @@ struct DueMapsToTests {
         #expect(await w.things.task(tid)?.deadline == "2026-12-10")
         try await expectQuiet(&w)
 
-        // A change of the When in Things, or of the time in Reminders, is not a due date change.
         await w.things.edit(tid) { $0.startDate = "2026-12-08" }
         await w.reminders.edit("r1") { $0.due = DueDate(day: "2026-12-10", minutes: 17 * 60) }
         try await expectQuiet(&w)
 
-        // Clearing one clears the other.
         await w.things.edit(tid) { $0.deadline = nil }
         try await w.sync()
         #expect(await w.reminders.item("r1")?.due == nil)
@@ -235,12 +226,10 @@ struct EveningFromHourTests {
         #expect(await w.things.task(tid)?.evening == true)
         try await expectQuiet(&w)
 
-        // Moved back to Today by hand in Things: it stays there.
         await w.things.edit(tid) { $0.evening = false }
         try await expectQuiet(&w, "no echo")
         #expect(await w.things.task(tid)?.evening == false)
 
-        // A due time before the hour, then one after it again: the rule runs for the new due date.
         await w.reminders.edit("r1") { $0.due = DueDate(day: today, minutes: 12 * 60) }
         try await w.sync()
         #expect(await w.things.updates.allSatisfy { $0.1.evening == nil })
@@ -268,9 +257,7 @@ struct EveningFromHourTests {
     @Test func aDateChosenInThingsIsLeftWhereItIs() async throws {
         var w = await world { $0.eveningFromHour = 18 }
         let today = day(0)
-        // A to-do made in Things for tonight, in Today.
         await w.things.add(todo("X1", "Made in Things", project: "P1", startDate: today, seconds: 20 * 3600))
-        // A linked pair whose date Things then moves to tonight.
         await w.reminders.add(reminder("r1", "L1", "Linked", due: DueDate(day: day(2))))
         try await w.sync()
         let tid = try #require(w.links.links.first { $0.reminderId == "r1" }).thingsId
@@ -308,7 +295,6 @@ struct PriorityTagTests {
         #expect(await w.things.created.first?.tagIds == [])
         #expect(await w.reminders.all(in: "L1").allSatisfy { $0.title == "Big" || $0.priority == .none })
         #expect(w.links.links.allSatisfy { $0.fingerprint.priorityHigh == nil })
-        // Without the option "Urgent" is an ordinary tag.
         #expect(await w.reminders.all(in: "L1").first { $0.title == "Tagged" }?.tags == ["Urgent"])
         try await expectQuiet(&w)
     }
@@ -339,22 +325,18 @@ struct PriorityTagTests {
         let a = try #require(w.links.links.first { $0.reminderId == "r1" }).thingsId
         let b = try #require(w.links.links.first { $0.reminderId == "r2" }).thingsId
 
-        // Reminders: high adds the tag.
         await w.reminders.edit("r1") { $0.priority = .high }
         try await w.sync()
         #expect(await w.things.task(a)?.tagIds == ["TG5"])
         try await expectQuiet(&w)
-        // Reminders: high to medium removes the tag and keeps medium.
         await w.reminders.edit("r1") { $0.priority = .medium }
         try await w.sync()
         #expect(await w.things.task(a)?.tagIds == [])
         #expect(await w.reminders.item("r1")?.priority == .medium)
         try await expectQuiet(&w)
-        // A change among the other priorities writes nothing.
         await w.reminders.edit("r2") { $0.priority = .medium }
         try await expectQuiet(&w)
 
-        // Things: the tag sets high; taking it off sets none.
         await w.things.edit(a) { $0.tagIds = ["TG5"] }
         try await w.sync()
         #expect(await w.reminders.item("r1")?.priority == .high)
@@ -428,7 +410,6 @@ struct CanceledBecomesTests {
         #expect(w.links.links.map(\.reminderId) == ["r2"])
         #expect(await w.things.task(a)?.trashed == false, "the canceled to-do is kept")
         try await expectQuiet(&w, "the canceled to-do gets no new reminder")
-        // Completing in Things is not canceling.
         await w.things.edit(b) { $0.status = .completed; $0.stopDate = Date() }
         try await w.sync()
         #expect(await w.reminders.item("r2")?.completed == true && w.links.links.count == 1)
@@ -525,7 +506,6 @@ struct SyncSomedayTests {
         try await expectQuiet(&w, "parked while the to-do is in Someday")
         #expect(w.links.parkedLinks.count == 1)
 
-        // Out of Someday again: the reminder is made again and linked.
         await w.things.edit(tid) { $0.start = .anytime }
         try await w.sync()
         let back = try #require(await w.reminders.all(in: "L1").first { $0.title == "Trip" })
@@ -535,14 +515,12 @@ struct SyncSomedayTests {
     }
 
     @Test func remindersToThingsIsUnchanged() async throws {
-        // An undated reminder that arrives in Someday keeps its reminder: nothing moved there after it was linked.
         var w = await world { $0.syncSomeday = false; $0.undatedArriveAs = .someday }
         await w.reminders.add(reminder("r1", "L1", "Idea"))
         try await w.sync()
         let tid = w.links.links[0].thingsId
         #expect(await w.things.task(tid)?.start == .someday && w.links.links[0].fingerprint.thingsSomeday == true)
         try await expectQuiet(&w)
-        // Edits still sync both ways for a pair that stays linked.
         await w.reminders.edit("r1") { $0.title = "Better idea" }
         try await w.sync()
         #expect(await w.things.task(tid)?.title == "Better idea")

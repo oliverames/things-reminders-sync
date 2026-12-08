@@ -1,6 +1,5 @@
 import Foundation
 
-/// Minimal JSON value that keeps numbers as numbers and `null` as null on the wire.
 enum JSONValue: Sendable, Equatable {
     case null
     case bool(Bool)

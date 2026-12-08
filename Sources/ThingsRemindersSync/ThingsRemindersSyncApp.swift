@@ -36,7 +36,6 @@ extension SyncCoordinator.Phase {
         }
     }
 
-
     var statusText: String {
         switch self {
         case .needsSetup: "Setup needed"

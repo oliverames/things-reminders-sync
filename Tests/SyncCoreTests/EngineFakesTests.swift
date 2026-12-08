@@ -39,7 +39,6 @@ actor FakeThings: ThingsBackend {
         var plain = t
         plain.id = newId; plain.isRepeating = false; plain.recurrence = nil; plain.instanceDay = nil; plain.instancesCreated = nil
         plain.start = .someday; plain.startDate = day; plain.reminderSeconds = nil
-        // Like Things: every checklist item is made again for the new to-do, under a new id.
         lastStopChecklistIds = [:]
         plain.checklist = t.checklist.map { item in
             let copy = ThingsChecklistItem(id: nextId("CI"), title: item.title, completed: item.completed, index: item.index)
@@ -62,7 +61,6 @@ actor FakeThings: ThingsBackend {
     }
 
     struct Failure: Error {}
-    /// The next `createTodo` throws. With `lands` the to-do exists anyway (the commit landed, the answer was lost).
     private var failCreate: (lands: Bool, Void)?
     func failNextCreate(lands: Bool) { failCreate = (lands, ()) }
 
@@ -112,7 +110,7 @@ actor FakeThings: ThingsBackend {
         if let v = p.title { t.title = v }
         if let v = p.notes { t.notes = v }
         if let w = p.when {
-            if w?.day != t.startDate { t.evening = false }   // This Evening belongs to the day
+            if w?.day != t.startDate { t.evening = false }
             t.startDate = w?.day; t.reminderSeconds = w?.reminderSeconds
             if w == nil { t.start = .anytime }
         }
@@ -171,7 +169,6 @@ actor FakeThings: ThingsBackend {
     func deleteArea(id: String) async throws { deletedAreas.append(id); areas[id] = nil }
     func deleteTag(id: String) async throws { deletedTags.append(id); tags[id] = nil }
     func trashedIds() -> Set<String> { Set(tasks.values.filter(\.trashed).map(\.id)) }
-    /// Every id passed to `updateTodo` with `trashed == true`.
     func trashCalls() -> [String] { updates.filter { $0.1.trashed == true }.map(\.0) }
 }
 
@@ -181,26 +178,21 @@ actor FakeReminders: RemindersBackend {
     private var counter = 0
     private(set) var deletes: [String] = []
     private(set) var created: [(title: String, due: DueDate?, rule: RepeatRule)] = []
-    /// Every `update` call, in order, so tests can check that a write carries only the fields that changed.
     private(set) var patches: [(id: String, patch: ReminderPatch)] = []
-    /// Simulates RemCTL not taking a rich link / flag / subtask write.
     var ignoresURL = false, ignoresFlag = false, ignoresSubtasks = false
     func setIgnores(url: Bool = false, flag: Bool = false, subtasks: Bool = false) { ignoresURL = url; ignoresFlag = flag; ignoresSubtasks = subtasks }
     func clearPatches() { patches = [] }
     private var subtaskCounter = 0
     private(set) var recurrenceWrites: [(id: String, rule: RepeatRule?)] = []
-    /// Every completion request on a repeating reminder: the id and the completion date it was (wrongly) given.
     private(set) var completions: [(id: String, date: Date?)] = []
     /// Like RemCTL 2.5.0, a section cannot be removed: `.some(nil)` is a no-op.
     var clearsSections = false
     var groceryLists: Set<String> = []
-    /// Assignment is write-only, as with RemCTL: the engine never reads it. Failed attempts are counted apart.
     private(set) var assignWrites: [(id: String, sharee: String?)] = []
     private(set) var assignAttempts = 0
     var assignFails = false
     func setAssignFails(_ v: Bool) { assignFails = v }
     private(set) var sectionWrites: [(id: String, section: String)] = []
-    /// Sections that exist per list, so a write with an unknown name creates one (and reports it) like RemCTL.
     var sectionNames: [String: Set<String>] = [:]
     private var createdSections: [CreatedReminderSection] = []
     private(set) var sectionDeletes: [String] = []
@@ -227,10 +219,8 @@ actor FakeReminders: RemindersBackend {
     func access() async -> RemindersAccess { .granted }
     func requestAccess() async throws -> RemindersAccess { .granted }
     struct Failure: Error {}
-    /// Reads throw (RemCTL not answering).
     var failReads = false
     func setFailReads(_ v: Bool) { failReads = v }
-    /// The next `create` makes the reminder and then throws (the write landed, a later step failed).
     var createLandsThenFails = false
     func setCreateLandsThenFails(_ v: Bool) { createLandsThenFails = v }
 
@@ -256,7 +246,6 @@ actor FakeReminders: RemindersBackend {
 
     func update(id: String, patch p: ReminderPatch) async throws -> ReminderItem {
         patches.append((id, p))
-        // A subtask is a reminder of its own: it is renamed and completed through its own id.
         for (parentId, parent) in items {
             if let i = parent.subtasks.firstIndex(where: { $0.id == id }) {
                 var updated = parent
@@ -275,7 +264,6 @@ actor FakeReminders: RemindersBackend {
         if let u = p.url, !ignoresURL { r.url = u }
         if let f = p.flagged, !ignoresFlag { r.flagged = f }
         if let pr = p.priority { r.priority = pr }
-        // Like Reminders: a tag is a hashtag, so it is stored without whitespace.
         if let t = p.tags { r.tags = t.map { $0.filter { !$0.isWhitespace } } }
         if let titles = p.addSubtasks, !ignoresSubtasks {
             for title in titles { subtaskCounter += 1; r.subtasks.append(ReminderSubtask(id: "S\(subtaskCounter)", title: title)) }
@@ -290,13 +278,12 @@ actor FakeReminders: RemindersBackend {
                 completions.append((id, p.completionDate))
                 if let day = r.due?.day, let next = r.recurrence?.nextOccurrence(after: day) { r.due = DueDate(day: next, minutes: r.due?.minutes) }
                 else if r.recurrence == nil, let day = r.due?.day, let d = RepeatCalendar.date(day) {
-                    // An unrecognised rule still advances (a week, here).
                     r.due = DueDate(day: RepeatCalendar.string(RepeatCalendar.add(days: 7, to: d)), minutes: r.due?.minutes)
                 } else { r.completed = true; r.completionDate = Date() }
                 if let n = r.recurrence, case .afterCount(let k) = n.end { r.recurrence?.end = .afterCount(max(k - 1, 1)) }
             } else { r.completed = c; r.completionDate = c ? (p.completionDate ?? Date()) : nil }
         }
-        if let l = p.listId { r.listId = l; r.section = nil }   // sections belong to a list
+        if let l = p.listId { r.listId = l; r.section = nil }
         if let sec = p.section, !groceryLists.contains(r.listId) {
             if let name = sec { r.section = name; sectionWrites.append((id, name)); noteSection(r.listId, name) }
             else if clearsSections { r.section = nil; sectionWrites.append((id, "")) }

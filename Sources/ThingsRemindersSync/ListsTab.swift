@@ -52,18 +52,15 @@ private struct ListRow: View {
     private static let newTag = "__new__"
     private static let chooseTag = "__choose__"
     @State private var creatingNew = false
-    /// Unsaved edits. Nothing reaches the sync engine until Save.
     @State private var draft: ListMapping?
-    /// The saved mapping the draft started from, for a field-wise merge on Save.
     @State private var draftBase: ListMapping?
     @State private var saving = false
-    /// A save that turns the list off (or removes it) waiting for the user to choose what happens to the app's copies.
     @State private var stopRequest: StopRequest?
     @State private var showingOptions = false
 
     private struct StopRequest: Identifiable {
         let id = UUID()
-        var config: SyncConfig?          // the config to save first; nil when only removing the mapping
+        var config: SyncConfig?
         var preview: TeardownPreview
         var removeMapping: Bool
     }
@@ -109,8 +106,6 @@ private struct ListRow: View {
     private func save() {
         guard var updated = draft else { return }
         let latest = saved
-        // The app may have filled in a target id (a project it created) since the draft began;
-        // keep it unless the user changed the target in this draft.
         if let base = draftBase, updated.targetId == base.targetId, updated.mode == base.mode,
            updated.awaitingTarget == base.awaitingTarget, updated.parentProjectId == base.parentProjectId {
             updated.targetId = latest.targetId
@@ -122,7 +117,6 @@ private struct ListRow: View {
             config.mappings.append(updated)
         }
         if saved.enabled && !updated.enabled {
-            // Turning a list off: ask what happens to the copies this app made.
             stopRequest = StopRequest(config: config, preview: coordinator.teardownPreview(listId: list.id), removeMapping: false)
             return
         }
@@ -143,7 +137,6 @@ private struct ListRow: View {
         }
     }
 
-    /// Headings of one project, alphabetical. None until a project is chosen.
     private func headings(in projectId: String?) -> [ThingsTask] {
         guard let projectId else { return [] }
         return coordinator.thingsHeadings.filter { $0.projectId == projectId }
@@ -154,12 +147,11 @@ private struct ListRow: View {
         Toggle(isOn: Binding(get: { current.enabled }, set: { value in
             edit {
                 $0.enabled = value
-                // Turning a list on reuses an existing Things target with the list's name before creating one.
                 if value, $0.targetId == nil, !$0.awaitingTarget {
                     if let match = existingTarget(named: list.title, mode: $0.mode, projectId: $0.parentProjectId) {
                         $0.targetId = match
                     } else if $0.mode == .heading && $0.parentProjectId == nil {
-                        $0.awaitingTarget = true   // a heading needs a project first
+                        $0.awaitingTarget = true
                     }
                 }
             }
@@ -193,12 +185,10 @@ private struct ListRow: View {
             Picker("Mirror as", selection: Binding(get: { current.mode }, set: { mode in
                 guard mode != current.mode else { return }
                 creatingNew = false
-                // Never create anything on a mode change: pick a same-named target if one exists,
-                // otherwise pause the list until a target is chosen. Linked to-dos move on the next sync.
                 let match = existingTarget(named: list.title, mode: mode, projectId: nil)
                 edit {
                     $0.mode = mode; $0.targetId = match; $0.targetTitle = list.title; $0.projectAreaId = nil
-                    $0.parentProjectId = nil   // a heading's project is chosen again below
+                    $0.parentProjectId = nil
                     $0.awaitingTarget = match == nil
                 }
             })) {
@@ -212,7 +202,6 @@ private struct ListRow: View {
                 Picker("Project", selection: Binding(get: { current.parentProjectId ?? Self.chooseTag }, set: { value in
                     guard value != Self.chooseTag, value != current.parentProjectId else { return }
                     creatingNew = false
-                    // Changing the project resets the heading: reuse a same-named heading there, else wait for a choice.
                     let match = existingTarget(named: list.title, mode: .heading, projectId: value)
                     edit { $0.parentProjectId = value; $0.targetId = match; $0.targetTitle = list.title; $0.awaitingTarget = match == nil }
                 })) {
@@ -228,7 +217,7 @@ private struct ListRow: View {
                 }, set: { value in
                     switch value {
                     case Self.chooseTag: return
-                    case Self.newTag: creatingNew = true; edit { $0.targetId = nil; $0.awaitingTarget = false }   // created on Save
+                    case Self.newTag: creatingNew = true; edit { $0.targetId = nil; $0.awaitingTarget = false }
                     default: creatingNew = false; edit { $0.targetId = value; $0.awaitingTarget = false }
                     }
                 })) {
@@ -318,7 +307,6 @@ private struct ListRow: View {
         return "Unsaved changes"
     }
 
-    /// The one existing target with the list's name. Headings match only inside the chosen project.
     private func existingTarget(named title: String, mode: MappingMode, projectId: String?) -> String? {
         let wanted = title.trimmingCharacters(in: .whitespaces).lowercased()
         let candidates: [(id: String, title: String)] = switch mode {
@@ -376,7 +364,6 @@ private struct NewTargetFields: View {
 }
 
 extension Color {
-    /// Parses `#RRGGBB`.
     init?(hex: String?) {
         guard var hex, hex.hasPrefix("#") else { return nil }
         hex.removeFirst()

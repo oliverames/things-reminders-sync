@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// Ownership ledger: what the app creates is recorded, and only that is ever cleaned up.
-
 private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> World {
     var m = ListMapping(id: "L1", listTitle: "Alpha", mode: mode, targetId: nil, targetTitle: "Alpha")
     m.syncSections = sections
@@ -12,7 +10,7 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
 
 @Test func ledgerRecordsEveryCreationPath() async throws {
     var w = appWorld()
-    await w.reminders.add(reminder("r1", "L1", "From reminder", section: "Errands"))   // -> Things copy under a new heading
+    await w.reminders.add(reminder("r1", "L1", "From reminder", section: "Errands"))
     await w.reminders.add(reminder("r2", "L1", "Paired"))
     await w.reminders.add(reminder("r3", "L1", "Old and done", done: true))
     w.config.includeCompletedOnFirstLink = true
@@ -22,19 +20,18 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
     #expect(project.id == projectId && project.mappingId == "L1" && project.title == "Alpha")
     let heading = try #require(w.links.ownedThings.first { $0.kind == .heading })
     #expect(heading.mappingId == "L1" && heading.title == "Errands")
-    #expect(w.links.ownedSections.isEmpty)   // "Errands" already existed in Reminders: the user's, not recorded
+    #expect(w.links.ownedSections.isEmpty)
     for l in w.links.links { #expect(l.copySide == .things) }
     #expect(w.links.links.first { $0.fingerprint.title == "Old and done" }?.copiedCompleted == true)
     #expect(w.links.links.first { $0.fingerprint.title == "From reminder" }?.copiedCompleted == false)
 
-    // A to-do made in Things becomes a reminder copy; a to-do with a user heading creates the Reminders section.
     await w.things.addHeading("HU", "Plans", project: projectId)
     await w.things.add(todo("t9", "From Things", heading: "HU"))
     try await w.sync()
     let fromThings = try #require(w.links.links.first { $0.fingerprint.title == "From Things" })
     #expect(fromThings.copySide == .reminders && fromThings.copiedCompleted == false)
     #expect(w.links.ownedSections.map(\.name).contains("Plans"))
-    #expect(!w.links.ownedThings.contains { $0.id == "HU" })   // the user's heading is not recorded
+    #expect(!w.links.ownedThings.contains { $0.id == "HU" })
 }
 
 @Test func titlePairedItemsAreOriginalsOnBothSides() async throws {
@@ -59,7 +56,6 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
     w.config.mappings[0].parentProjectId = "PU"
     try await w.sync()
     #expect(w.links.ownedThings.first?.kind == .heading)
-    // The heading is the mapping's target: it stays although it is empty.
     try await w.sync()
     #expect(await w.things.trashCalls().isEmpty)
 }
@@ -83,7 +79,7 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
     await w.things.add(projectTask("PU", "Mine"))
     w.config.mappings[0].targetId = "PU"
     let r = try await w.sync()
-    #expect(await w.things.task(old)?.trashed == true)                          // trashed, not deleted
+    #expect(await w.things.task(old)?.trashed == true)
     #expect(await w.things.trashCalls() == [old])
     #expect(try await w.things.all().allSatisfy { $0.projectId == "PU" })
     #expect(w.links.ownedThings.isEmpty)
@@ -92,7 +88,6 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
 }
 
 @Test func retargetKeepsUserCreatedAndNonEmptyProjects() async throws {
-    // User-created old project: never touched.
     var a = World()
     await a.things.add(projectTask("P1")); await a.things.add(projectTask("P2", "Other"))
     await a.reminders.add(reminder("r1", "L1", "Buy"))
@@ -101,19 +96,17 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
     try await a.sync()
     #expect(await a.things.trashCalls().isEmpty)
 
-    // App-created old project that still holds an unlinked to-do: kept.
     var b = appWorld()
     await b.reminders.add(reminder("r1", "L1", "Buy"))
     try await b.sync()
     let old = try #require(b.config.mappings[0].targetId)
-    await b.things.add(todo("tx", "User's own", project: old, status: .completed))   // done to-dos count too
+    await b.things.add(todo("tx", "User's own", project: old, status: .completed))
     await b.things.add(projectTask("PU", "Mine"))
     b.config.mappings[0].targetId = "PU"
     try await b.sync()
     #expect(await b.things.trashCalls().isEmpty)
     #expect(b.links.ownedThings.contains { $0.id == old })
 
-    // Another mapping still targets it: kept.
     var c = appWorld()
     await c.reminders.add(reminder("r1", "L1", "Buy"))
     try await c.sync()
@@ -154,9 +147,9 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
     try await w.sync()
     let project = try #require(w.config.mappings[0].targetId)
     let heading = try #require(w.links.ownedThings.first { $0.kind == .heading }?.id)
-    await w.things.addHeading("HU", "Mine", project: project)           // empty, but the user's
+    await w.things.addHeading("HU", "Mine", project: project)
     try await w.sync()
-    #expect(await w.things.trashCalls().isEmpty)                         // still holds a to-do
+    #expect(await w.things.trashCalls().isEmpty)
     let link = try #require(w.links.links.first)
     await w.things.edit(link.thingsId) { $0.headingId = nil; $0.projectId = project; $0.modificationDate = Date() }
     let r = try await w.sync()
@@ -173,13 +166,13 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
     let project = try #require(w.config.mappings[0].targetId)
     await w.things.addHeading("HU", "Plans", project: project)
     await w.things.add(todo("t1", "From Things", heading: "HU"))
-    await w.reminders.addSection("L1", "Mine")                           // the user's own, empty
+    await w.reminders.addSection("L1", "Mine")
     try await w.sync()
     #expect(w.links.ownedSections.map(\.name) == ["Plans"])
     try await w.sync()
-    #expect(await w.reminders.sectionDeletes.isEmpty)                    // still holds a reminder
+    #expect(await w.reminders.sectionDeletes.isEmpty)
     let reminderId = try #require(w.links.links.first?.reminderId)
-    await w.reminders.remove(reminderId)                                 // deleted in Reminders: the to-do is trashed
+    await w.reminders.remove(reminderId)
     try await w.sync()
     #expect(await w.reminders.sectionDeletes == ["L1:Plans"])
     #expect(w.links.ownedSections.isEmpty)
@@ -205,7 +198,6 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
     #expect(decoded.links[0].copySide == nil && decoded.links[0].copiedCompleted == false)
     #expect(decoded.parkedLinks[0].copySide == nil)
     #expect(decoded.ownedThings.isEmpty && decoded.ownedSections.isEmpty && decoded.ledgerBackfilled == false)
-    // The new fields survive a round trip, including on parked links.
     var l = decoded.links[0]; l.copySide = .reminders; l.copiedCompleted = true
     var s = decoded; s.parkedLinks = [l]; s.ownedThings = [OwnedThingsContainer(id: "P", kind: .project, mappingId: "L", title: "T")]
     s.ledgerBackfilled = true
@@ -215,15 +207,13 @@ private func appWorld(mode: MappingMode = .project, sections: Bool = true) -> Wo
     #expect(back.ownedThings.count == 1)
 }
 
-// Regression: an app-created project abandoned before cleanup existed (or emptied by hand) stayed
-// forever. The end-of-pass sweep removes owned, untargeted, empty containers, and nothing else.
 @Test func sweepRemovesAbandonedOwnedContainersOnly() async throws {
     var w = World()
-    await w.things.add(projectTask("P1"))                                   // targeted by L1
-    await w.things.add(projectTask("OLD", "Abandoned app project"))           // owned, untargeted, empty
+    await w.things.add(projectTask("P1"))
+    await w.things.add(projectTask("OLD", "Abandoned app project"))
     await w.things.add(projectTask("FULL", "Owned but not empty"))
     await w.things.add(todo("t9", "Still here", project: "FULL"))
-    await w.things.add(projectTask("MINE", "User project"))                  // not owned
+    await w.things.add(projectTask("MINE", "User project"))
     w.links.ownedThings = [
         OwnedThingsContainer(id: "OLD", kind: .project, mappingId: "L1", title: "Abandoned app project"),
         OwnedThingsContainer(id: "FULL", kind: .project, mappingId: "L1", title: "Owned but not empty"),

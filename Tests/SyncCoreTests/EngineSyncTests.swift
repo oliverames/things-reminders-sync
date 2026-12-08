@@ -38,7 +38,6 @@ private func projectWorld() async -> World {
     let t = try #require(await w.things.task("t1"))
     #expect(t.title == "Renamed" && t.notes == "n")
     #expect(try await w.sync().changeCount == 0)
-    // Things edit comes back the other way.
     await w.things.edit("t1") { $0.title = "From Things"; $0.modificationDate = late }
     #expect(try await w.sync().updatedInReminders == 1)
     #expect(await w.reminders.item(rid)?.title == "From Things")
@@ -50,7 +49,6 @@ private func projectWorld() async -> World {
     await w.things.add(todo("t1", "Task", project: "P1", notes: "a"))
     try await w.sync()
     let rid = w.links.links[0].reminderId
-    // Reminders is newer: title conflict goes to Reminders. Things changed only the due date, Reminders only notes.
     await w.reminders.edit(rid) { $0.title = "R title"; $0.notes = "R notes"; $0.lastModified = late }
     await w.things.edit("t1") { $0.title = "T title"; $0.startDate = day(3); $0.modificationDate = early }
     let r = try await w.sync()
@@ -60,7 +58,6 @@ private func projectWorld() async -> World {
     #expect(t.title == "R title" && rem.title == "R title")
     #expect(t.notes == "R notes")
     #expect(rem.due == DueDate(day: day(3)))
-    // Now Things is newer and wins a title conflict.
     await w.reminders.edit(rid) { $0.title = "R2"; $0.lastModified = early }
     await w.things.edit("t1") { $0.title = "T2"; $0.modificationDate = late }
     try await w.sync()
@@ -80,7 +77,6 @@ private func projectWorld() async -> World {
     #expect(await w.things.task("t1")?.status == .completed)
     #expect(await w.reminders.item(rB)?.completed == true)
     #expect(try await w.sync().changeCount == 0)
-    // Reopen in Reminders reopens Things.
     await w.reminders.edit(rA) { $0.completed = false; $0.completionDate = nil; $0.lastModified = late }
     try await w.sync()
     #expect(await w.things.task("t1")?.status == .open)
@@ -97,11 +93,9 @@ private func projectWorld() async -> World {
     let link3 = try #require(w.links.links.first { $0.thingsId == "t3" })
     #expect(await w.reminders.item(link1.reminderId)?.due == DueDate(day: day(1), minutes: 570))
     #expect(await w.reminders.item(link3.reminderId)?.due == DueDate(day: day(0)))
-    // Someday stays Someday: nothing pulls it to Anytime.
     #expect(await w.things.task("t2")?.start == .someday)
     #expect(try await w.sync().changeCount == 0)
     #expect(await w.things.task("t2")?.start == .someday)
-    // Reminders adds a time, then removes the date entirely.
     await w.reminders.edit(link1.reminderId) { $0.due = DueDate(day: day(2), minutes: 600); $0.lastModified = late }
     try await w.sync()
     let t1 = try #require(await w.things.task("t1"))
@@ -109,7 +103,6 @@ private func projectWorld() async -> World {
     await w.reminders.edit(link3.reminderId) { $0.due = nil; $0.lastModified = late }
     try await w.sync()
     #expect(await w.things.task("t3")?.startDate == nil)
-    // Things reschedules: the reminder follows.
     await w.things.edit("t1") { $0.startDate = day(5); $0.reminderSeconds = nil; $0.modificationDate = late }
     try await w.sync()
     #expect(await w.reminders.item(link1.reminderId)?.due == DueDate(day: day(5)))
@@ -135,9 +128,7 @@ private func projectWorld() async -> World {
     try await w.sync()
     let l1 = try #require(w.links.links.first { $0.thingsId == "t1" })
     let l2 = try #require(w.links.links.first { $0.thingsId == "t2" })
-    // Reminder moves L1 -> L2: Things item follows.
     await w.reminders.edit(l1.reminderId) { $0.listId = "L2"; $0.lastModified = late }
-    // Things item moves P1 -> P2: reminder follows.
     await w.things.edit("t2") { $0.projectId = "P2"; $0.modificationDate = late }
     try await w.sync()
     #expect(await w.things.task("t1")?.projectId == "P2")
@@ -154,7 +145,6 @@ private func projectWorld() async -> World {
     await w.things.add(todo("t2", "B", project: "P1"))
     try await w.sync()
     let a = try #require(w.links.links.first { $0.thingsId == "t1" })
-    // Reminder moves to an unmapped list; Things item leaves the project.
     await w.reminders.edit(a.reminderId) { $0.listId = "L9" }
     await w.things.edit("t2") { $0.projectId = nil }
     let r = try await w.sync()
@@ -162,7 +152,7 @@ private func projectWorld() async -> World {
     #expect(w.links.links.isEmpty)
     #expect(await w.things.task("t1")?.trashed == false)
     #expect(await w.reminders.item(a.reminderId) != nil)
-    #expect(await w.reminders.all(in: "L1").count == 1)   // B's reminder stays; no new items appear
+    #expect(await w.reminders.all(in: "L1").count == 1)
     #expect(await w.things.all().count == 2)
 }
 
@@ -200,17 +190,16 @@ private func projectWorld() async -> World {
     #expect(await w.reminders.all(in: "L1").count == 1)
 }
 
-// Live test, 2026-11-10: deleting 2 of 4 items in a short list was held until Sync Now.
 @Test func threeOrFewerDeletionsInAShortListAreNeverHeldByTheFraction() async throws {
     var w = await projectWorld()
     for i in 1...4 { await w.things.add(todo("t\(i)", "Item \(i)", project: "P1")) }
     try await w.sync()
-    for id in ["t1", "t2"] { await w.things.edit(id) { $0.trashed = true } }   // 2 of 4
+    for id in ["t1", "t2"] { await w.things.edit(id) { $0.trashed = true } }
     let two = try await w.sync()
     #expect(!two.deletionsHeld && two.deletedInReminders == 2 && !two.log.contains { $0.level == .error })
     await w.things.add(todo("t5", "Item 5", project: "P1"))
     try await w.sync()
-    for id in ["t3", "t4", "t5"] { await w.things.edit(id) { $0.trashed = true } }   // 3 of 3: the whole list
+    for id in ["t3", "t4", "t5"] { await w.things.edit(id) { $0.trashed = true } }
     let three = try await w.sync()
     #expect(!three.deletionsHeld && three.deletedInReminders == 3)
     #expect(await w.reminders.all(in: "L1").isEmpty && w.links.links.isEmpty)
@@ -224,11 +213,9 @@ private func projectWorld() async -> World {
     #expect(try await w.sync().deletionsHeld)
 }
 
-/// Updated for repeating sync: headings and projects are still never synced; a template whose rule is not a known
-/// shape gets no reminder (nothing to copy), and a repeating reminder whose rule is not a known shape gets a PLAIN to-do.
 @Test func headingsProjectsAndUnrecognisedRulesAreNotCopiedAsRepeating() async throws {
     var w = await projectWorld()
-    var rep = todo("t1", "Repeats", project: "P1"); rep.isRepeating = true   // a template with an unrecognised rule
+    var rep = todo("t1", "Repeats", project: "P1"); rep.isRepeating = true
     await w.things.add(rep)
     var heading = ThingsTask(id: "H1", kind: .heading, title: "Heading"); heading.projectId = "P1"
     await w.things.add(heading)
@@ -236,7 +223,7 @@ private func projectWorld() async -> World {
     var repReminder = reminder("r1", "L1", "Repeating reminder", due: DueDate(day: "2026-11-10")); repReminder.isRepeating = true
     await w.reminders.add(repReminder)
     let r = try await w.sync()
-    #expect(await w.reminders.all(in: "L1").map(\.title) == ["Repeating reminder"])   // no reminder for the template
+    #expect(await w.reminders.all(in: "L1").map(\.title) == ["Repeating reminder"])
     #expect(r.createdInThings == 1)
     let plain = try #require(await w.things.all().first { $0.title == "Repeating reminder" })
     #expect(!plain.isRepeating && plain.recurrence == nil && plain.startDate == "2026-11-10")
@@ -289,7 +276,6 @@ private func projectWorld() async -> World {
     #expect(await w.things.task(pid)?.title == "New Project")
     #expect(await w.things.areas.count == 1)
     #expect(await w.things.tags.count == 1)
-    // Second pass reuses the ids.
     try await w.sync()
     #expect(await w.things.areas.count == 1)
     await w.reminders.add(reminder("r1", "L1", "Goes to new project"))
@@ -335,14 +321,11 @@ private func projectWorld() async -> World {
     await w2.things.add(todo("t1", "Done already", project: "P1", status: .completed))
     try await w2.sync()
     #expect(await w2.reminders.all(in: "L1").first?.completed == true)
-    // After the first link, a newly completed unlinked item is ignored.
     await w2.things.add(todo("t2", "Late done", project: "P1", status: .completed))
     try await w2.sync()
     #expect(await w2.reminders.all(in: "L1").count == 1)
 }
 
-// Regression: an unlinked item must not get a new partner on the next pass, or a moved item is
-// duplicated and a deleted one comes back.
 @Test func detachedItemsNeverGetARecreatedPartner() async throws {
     var w = World(lists: ["L1", "L9"])
     await w.things.add(projectTask("P1"))
@@ -363,8 +346,6 @@ private func projectWorld() async -> World {
     #expect(await w.things.task("t2")?.trashed == false)
 }
 
-// Regression: on first link the reminder looks "modified now" (RemCTL has no modification date),
-// which must not let an empty reminder note wipe a Things note or retitle the Things item.
 @Test func firstLinkNeverOverwritesRicherThingsFields() async throws {
     var w = await projectWorld()
     await w.things.add(todo("t1", "Call Dr. Lee", project: "P1", notes: "**Bring** the referral", modified: early))
@@ -374,7 +355,7 @@ private func projectWorld() async -> World {
     try await w.sync()
     #expect(await w.things.task("t1")?.notes == "**Bring** the referral")
     #expect(await w.things.task("t1")?.title == "Call Dr. Lee")
-    #expect(await w.reminders.item("r1")?.notes == "Bring the referral")   // Reminders shows the plain rendering
+    #expect(await w.reminders.item("r1")?.notes == "Bring the referral")
     #expect(await w.reminders.item("r1")?.title == "Call Dr. Lee")
     #expect(await w.things.task("t2")?.notes == "Portal login in 1Password")
 }

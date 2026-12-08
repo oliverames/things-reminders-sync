@@ -1,6 +1,5 @@
 import Foundation
 
-/// Things Cloud client and in-memory database: a Swift port of the live-verified JavaScript client.
 public actor ThingsCloudClient: ThingsBackend {
     private let email: String
     private let timeZone: TimeZone
@@ -10,8 +9,6 @@ public actor ThingsCloudClient: ThingsBackend {
     private var database: ThingsDatabase?
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
-    /// Task ids pulled by a refresh the client ran for its own writes, kept for the next `refresh()` so the caller
-    /// that polls for changes still hears about them.
     private var carriedChanges = Set<String>()
     private var carriedReload = false
 
@@ -20,7 +17,6 @@ public actor ThingsCloudClient: ThingsBackend {
                   handler: ThingsCloudTransport.urlSessionHandler(session))
     }
 
-    /// Test seam: inject the HTTP layer and the clock, and optionally a known history key.
     init(email: String, password: String, timeZone: TimeZone = .current, historyKey: String? = nil,
          now: @escaping @Sendable () -> Date = { Date() }, handler: @escaping ThingsRequestHandler) {
         self.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -30,7 +26,6 @@ public actor ThingsCloudClient: ThingsBackend {
         self.historyKey = historyKey
     }
 
-    /// Checks the credentials and returns the account's history key. Throws `.invalidCredentials` on 401.
     public static func verify(email: String, password: String, session: URLSession = .shared) async throws -> String {
         let transport = ThingsCloudTransport(password: password, handler: ThingsCloudTransport.urlSessionHandler(session))
         return try await transport.historyKey(email: email)
@@ -74,7 +69,6 @@ public actor ThingsCloudClient: ThingsBackend {
         }
     }
 
-    /// A refresh for the client's own use (before a write that depends on current data).
     private func pull() async throws {
         let result = try await refreshLocked()
         carriedChanges.formUnion(result.changedTaskIds)
@@ -85,7 +79,7 @@ public actor ThingsCloudClient: ThingsBackend {
         let head = try await fetchHead()
         let key = try await ensureHistoryKey()
         var fullReload = false
-        if let known = database, head < known.latestServerIndex { database = nil } // history was reset
+        if let known = database, head < known.latestServerIndex { database = nil }
         if database == nil {
             database = ThingsDatabase()
             fullReload = true
@@ -100,8 +94,6 @@ public actor ThingsCloudClient: ThingsBackend {
             let page = try JSONValue.parse(data)
             let items = page["items"]?.array ?? []
             for item in items { changed.formUnion(db.apply(try ThingsChange.parseMap(item))) }
-            // current-item-index is the server head, not the end of this page: a long history comes back in
-            // capped pages, so advance by the number of items actually received.
             if items.isEmpty {
                 start = max(start, page["current-item-index"]?.int ?? 0)
                 break
@@ -115,13 +107,9 @@ public actor ThingsCloudClient: ThingsBackend {
 
     // MARK: Commit (every write goes through here, after validation)
 
-    /// `retryStale: false` throws the 409/412 instead of sending the same body again, for a caller that rebuilds its
-    /// change from the refreshed database (an update whose content depends on the current task).
     private func commit(_ changes: ThingsChangeMap, retryStale: Bool = true) async throws {
         guard !changes.isEmpty else { return }
         try ThingsChangeValidator.validate(changes)
-        // References must point at live items. A miss against the cached database is checked again after a pull,
-        // because the item may have been created elsewhere since.
         if database == nil { try await pull() }
         if !ThingsChangeValidator.referenceProblems(in: changes, database: database ?? ThingsDatabase()).isEmpty {
             try await pull()
@@ -143,7 +131,6 @@ public actor ThingsCloudClient: ThingsBackend {
                 body: body, acceptStatuses: [409, 412])
             if (200..<300).contains(response.statusCode) {
                 let head = (try? JSONValue.parse(data))?["server-head-index"]?.int
-                // Only our commit landed since the last sync: apply it locally instead of re-pulling.
                 if var db = database, let head, head == index + 1, db.latestServerIndex == index {
                     db.apply(changes)
                     db.latestServerIndex = head
@@ -151,7 +138,6 @@ public actor ThingsCloudClient: ThingsBackend {
                 }
                 return
             }
-            // The index was stale (another client committed): fetch the real head and retry once.
             if attempt < 1, retryStale {
                 ancestor = nil
                 continue
@@ -168,9 +154,7 @@ public actor ThingsCloudClient: ThingsBackend {
         try await withLock {
             let id = ThingsID.generate()
             if let rule = draft.recurrence {
-                // A repeating TEMPLATE only. Things generates the occurrences itself.
                 guard let first = draft.when else { throw ThingsCloudError.invalidChange(["a repeating template needs a first occurrence day"]) }
-                // Neither this client nor the JavaScript one writes a template with a deadline or in This Evening.
                 guard draft.deadline == nil, !draft.evening else {
                     throw ThingsCloudError.invalidChange(["a repeating template cannot be created with a deadline or in This Evening"])
                 }
@@ -219,9 +203,7 @@ public actor ThingsCloudClient: ThingsBackend {
         return map
     }
 
-    /// The commit entries for checklist changes of a to-do. Ids of items to rename, complete or delete must exist.
-    /// Create, complete (`ss` 3 + `sp` + `md`), rename (`tt` + `md`) and delete (`t` 2, empty `p`) match what Things 3.24.2
-    /// wrote when sampled (docs/SPEC.md), and so does reopening (`ss` 0 + `sp` null + `md`).
+    /// Entry shapes match what Things 3.24.2 wrote when sampled; reopening is `ss` 0 + `sp` null + `md`.
     private func checklistWrites(taskId: String, _ changes: [ThingsChecklistChange], existing: [ThingsChecklistItem]) throws -> ThingsChangeMap {
         var map: ThingsChangeMap = [:]
         var next = (existing.map(\.index).max() ?? -1) + 1
@@ -230,7 +212,6 @@ public actor ThingsCloudClient: ThingsBackend {
             guard known.contains(id) else { throw ThingsCloudError.notFound("checklist item \(id)") }
         }
         let nowTs = now().timeIntervalSince1970
-        // Several changes to one item travel as one update entry.
         func merge(_ id: String, _ p: [String: JSONValue]) {
             var combined = map[id]?.t == 1 ? map[id]!.p : [:]
             combined.merge(p) { $1 }
@@ -258,10 +239,8 @@ public actor ThingsCloudClient: ThingsBackend {
     public func updateTodo(id: String, patch: ThingsTodoPatch) async throws {
         try await withLock {
             if database == nil { try await pull() }
-            // Tags are written as the whole list and notes as the whole text, so both are built from the to-do as it
-            // is now, not as it was when the pass started: a tag or note edited in Things meanwhile must survive.
             let needsCurrent = patch.addTagIds != nil || patch.removeTagIds != nil || patch.notes != nil
-            if needsCurrent || database?.tasks[id] == nil { try await pull() } // or created elsewhere since the last pull
+            if needsCurrent || database?.tasks[id] == nil { try await pull() }
             guard !patch.isEmpty else {
                 guard database?.tasks[id] != nil else { throw ThingsCloudError.notFound("to-do \(id)") }
                 return
@@ -269,14 +248,12 @@ public actor ThingsCloudClient: ThingsBackend {
             do {
                 try await commit(try updateChanges(id: id, patch: patch), retryStale: false)
             } catch ThingsCloudError.http(let status, _) where status == 409 || status == 412 {
-                // Another client committed in between: read what it wrote and build the change again from that.
                 try await pull()
                 try await commit(try updateChanges(id: id, patch: patch))
             }
         }
     }
 
-    /// The change map for a to-do update, built from the database as it is now. Carries only the keys the patch changes.
     private func updateChanges(id: String, patch: ThingsTodoPatch) throws -> ThingsChangeMap {
         guard let db = database, let row = db.tasks[id] else { throw ThingsCloudError.notFound("to-do \(id)") }
         let current = row.task
@@ -322,10 +299,6 @@ public actor ThingsCloudClient: ThingsBackend {
         }
         if let placement = patch.placement {
             p.merge(ThingsChanges.containers(placement)) { $1 }
-            // The start state follows the move unless this patch already sets it (as the JavaScript client does):
-            // an Inbox to-do filed into a project, area or heading becomes Anytime, and a to-do sent to the Inbox
-            // gets `st 0`. A dated to-do, a Someday to-do and a repeating template keep their state: the Inbox holds
-            // no dated items, and `st 0` would pull the others out of where the user put them.
             if p["st"] == nil, current.kind == .todo {
                 if case .inbox = placement {
                     if current.start == .anytime, current.startDate == nil, !row.hasRule, (patch.when ?? nil) == nil { p["st"] = 0 }
@@ -335,7 +308,6 @@ public actor ThingsCloudClient: ThingsBackend {
             }
         }
         if patch.addTagIds != nil || patch.removeTagIds != nil {
-            // Ids of tags that no longer exist are dropped rather than written back.
             var tags = current.tagIds.filter { db.tags[$0] != nil }
             for tag in patch.addTagIds ?? [] where !tags.contains(tag) { tags.append(tag) }
             let remove = Set(patch.removeTagIds ?? [])
@@ -348,9 +320,7 @@ public actor ThingsCloudClient: ThingsBackend {
                 throw ThingsCloudError.invalidChange(["to-do \(id) is not a repeating template"])
             }
             if let rule = patch.recurrence {
-                // As Things 3.24.2 wrote a rule edit (docs/RECURRENCE.md): `sr` stays the old rule's and `ia` becomes the
-                // next day (`tir`) the template had before the edit. An edit that leaves the next day alone writes nothing
-                // but `md` and `rr`; one that moves it (`templateNext`, below) also writes `tir` and `icsd`.
+                // As Things 3.24.2 wrote a rule edit: `sr` stays the old rule's and `ia` becomes the next day (`tir`) the template had before the edit.
                 let o = row.rawRule?.object
                 var anchors: (ia: Double, sr: Double)?
                 if o?["tp"]?.int == 0, let ia = o?["ia"]?.double, let sr = o?["sr"]?.double {
@@ -390,14 +360,12 @@ public actor ThingsCloudClient: ThingsBackend {
 
     public func stopRepeating(templateId id: String) async throws -> ThingsStopResult {
         try await withLock {
-            // The open occurrences and the checklist are read from the database, so it has to be current.
             try await pull()
             let newId = ThingsID.generate()
             var built = try stopChanges(id: id, newId: newId)
             do {
                 try await commit(built.map, retryStale: false)
             } catch ThingsCloudError.http(let status, _) where status == 409 || status == 412 {
-                // Another client committed in between (Things may just have made an occurrence): build it again.
                 try await pull()
                 built = try stopChanges(id: id, newId: newId)
                 try await commit(built.map)
@@ -462,9 +430,6 @@ public actor ThingsCloudClient: ThingsBackend {
         }
     }
 
-    /// Permanently deletes an area (t 2). A missing area is already gone. Every task that still names the area
-    /// (trashed ones included) first gets `ar []` in the same commit, as the JavaScript client does, so a to-do
-    /// restored from the Trash later never points at an area that no longer exists.
     public func deleteArea(id: String) async throws {
         try await withLock {
             try await pull()
@@ -478,9 +443,6 @@ public actor ThingsCloudClient: ThingsBackend {
         }
     }
 
-    /// Permanently deletes a tag (t 2). A missing tag is already gone. Every task that still carries the tag (trashed
-    /// ones included) first gets its `tg` without it, in the same commit. Refused while an area carries the tag or
-    /// another tag nests under it: this client writes no area or tag update, and a tombstone would leave them dangling.
     public func deleteTag(id: String) async throws {
         try await withLock {
             try await pull()

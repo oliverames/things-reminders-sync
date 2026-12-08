@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// Regression: changing a list's target (another project, project to area, to a tag) used to drop
-// every link as "moved out of scope", strand the reminders, and duplicate items in the new target.
-
 private func linkedWorld() async throws -> World {
     var w = World()
     await w.things.add(projectTask("P1"))
@@ -25,14 +22,14 @@ private func linkedWorld() async throws -> World {
     w.config.mappings[0].targetId = "A1"
     let r = try await w.sync()
     #expect(r.unlinked == 0 && r.deletedInThings == 0 && r.deletedInReminders == 0)
-    #expect(Set(w.links.links.map(\.reminderId)).isSuperset(of: linksBefore))   // every old link survives
+    #expect(Set(w.links.links.map(\.reminderId)).isSuperset(of: linksBefore))
     for t in try await w.things.all() where t.id != "t9" {
         #expect(t.areaId == "A1" && t.projectId == nil)
     }
-    #expect(await w.things.all().count == 4)                       // nothing duplicated in Things
-    #expect(await w.reminders.all(in: "L1").count == 4)            // only the area's own item was added
+    #expect(await w.things.all().count == 4)
+    #expect(await w.reminders.all(in: "L1").count == 4)
     #expect(w.links.detachedReminderIds.isEmpty && w.links.detachedThingsIds.isEmpty)
-    #expect(await w.things.task("P1")?.trashed == false)           // old project left in place
+    #expect(await w.things.task("P1")?.trashed == false)
     #expect(try await w.sync().changeCount == 0)
 }
 
@@ -71,7 +68,6 @@ private func linkedWorld() async throws -> World {
     #expect(r.unlinked == 0 && r.createdInThings == 0 && r.createdInReminders == 0)
     #expect(await w.things.areas.isEmpty)
     #expect(w.links.links.count == 3)
-    // Choosing the area resumes: links move, the new reminder is created there.
     await w.things.addArea("A1", "Home")
     w.config.mappings[0].targetId = "A1"
     w.config.mappings[0].awaitingTarget = false

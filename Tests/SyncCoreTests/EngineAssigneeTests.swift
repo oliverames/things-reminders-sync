@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// `assigneeTags`: a mapped tag on the to-do assigns the reminder. Things to Reminders only (docs/SPEC.md).
-
 private func world(_ map: [String: String] = ["ana@example.com": "Ana", "ben@example.com": "Ben"],
                    direction: SyncDirection = .twoWay) async throws -> World {
     var w = World(mappings: [ListMapping(id: "L1", listTitle: "L1", mode: .project, targetId: "P1", targetTitle: "Proj",

@@ -30,7 +30,6 @@ private func repeatingReminder(_ id: String, _ title: String = "Water plants", r
                  isRepeating: true, recurrence: rule)
 }
 
-/// A world already synced with one template pair (Things template + open Monday occurrence, reminder made from it).
 private func pairedWorld(rule: RepeatRule = monday) async throws -> World {
     var w = await world()
     await w.things.add(template(rule: rule, created: 1))
@@ -57,7 +56,7 @@ struct EngineRepeatTests {
         let made = await w.reminders.created
         #expect(made.count == 1 && made[0].rule == monday)
         #expect(all[0].isRepeating && all[0].recurrence == monday)
-        #expect(all[0].due?.day == "2026-11-16" && all[0].due?.minutes == nil)   // the occurrence's own day (it has no ato)
+        #expect(all[0].due?.day == "2026-11-16" && all[0].due?.minutes == nil)
         let link = try #require(w.links.links.first)
         #expect(link.copySide == .reminders && link.repeatMode == .template && link.thingsId == "TPL" && link.fingerprint.rule == monday)
         #expect(await w.things.created.isEmpty)
@@ -84,7 +83,6 @@ struct EngineRepeatTests {
         #expect(tasks.count == 1 && tasks[0].isTemplate && tasks[0].templateId == nil, "no occurrence is created")
         let link = try #require(w.links.links.first)
         #expect(link.copySide == .things && link.repeatMode == .template)
-        // Stable afterwards: nothing is written either way.
         await w.things.clearRecords()
         #expect(try await w.sync().changeCount == 0)
     }
@@ -93,7 +91,7 @@ struct EngineRepeatTests {
         var w = await world()
         await w.things.add(template(created: 1))
         await w.things.add(occurrence("OCC1", day: "2026-11-16"))
-        await w.things.add(todo("t9", "Water plants", project: "P1"))   // a plain to-do with the same title
+        await w.things.add(todo("t9", "Water plants", project: "P1"))
         await w.reminders.add(repeatingReminder("r1"))
         let r = try await w.sync()
         let template = try #require(w.links.links.first { $0.repeatMode == .template })
@@ -116,7 +114,6 @@ struct EngineRepeatTests {
         #expect(!reminder.completed && reminder.due?.day == "2026-11-23")
         #expect(w.links.links[0].fingerprint.due?.day == "2026-11-23")
         #expect(r.updatedInReminders == 1)
-        // No echo, and the next occurrence Things generates is just the current one.
         await w.things.clearRecords()
         #expect(try await w.sync().changeCount == 0)
         await w.things.add(occurrence("OCC2", day: "2026-11-23"))
@@ -124,8 +121,6 @@ struct EngineRepeatTests {
         #expect(await w.reminders.completions.count == 1)
     }
 
-    /// Regression: a rule change whose new due date is the new rule's next occurrence was read as an advance and
-    /// completed the open occurrence. Monday weekly becomes Tuesday weekly, due moves from Mon 16 to Tue 17.
     @Test func ruleAndDueChangedTogetherIsARuleEditNotACompletion() async throws {
         var w = try await pairedWorld()
         let rid = w.links.links[0].reminderId
@@ -145,7 +140,7 @@ struct EngineRepeatTests {
     @Test func completingInRemindersCompletesTheOpenOccurrenceForTheOldDay() async throws {
         var w = try await pairedWorld()
         let rid = w.links.links[0].reminderId
-        await w.reminders.edit(rid) { $0.due = DueDate(day: "2026-11-23") }   // Reminders advanced the same reminder
+        await w.reminders.edit(rid) { $0.due = DueDate(day: "2026-11-23") }
         let r = try await w.sync()
         let writes = await w.things.updates
         #expect(writes.count == 1 && writes[0].0 == "OCC1" && writes[0].1.completed == true)
@@ -183,14 +178,12 @@ struct EngineRepeatTests {
         #expect(writes.count == 1 && writes[0].1.templateNext == DueDate(day: "2026-11-18", minutes: 600))
     }
 
-    /// Found live on 2026-11-09: a reminder moved to the rule's next day while Things had no occurrence yet was read as
-    /// an advance, nothing moved in Things, and the next pass reverted the reminder to the template's old next day.
     @Test func advanceWithNoOccurrenceYetMovesTheTemplateAndStays() async throws {
         var w = await world()
         await w.things.add(template(seconds: 32400))
         try await w.sync()
         let rid = w.links.links[0].reminderId
-        await w.reminders.edit(rid) { $0.due = DueDate(day: "2026-11-23", minutes: 540) }   // the next Monday, same time
+        await w.reminders.edit(rid) { $0.due = DueDate(day: "2026-11-23", minutes: 540) }
         try await w.sync()
         #expect(await w.things.task("TPL")?.nextDay == "2026-11-23")
         await w.things.clearRecords()
@@ -283,7 +276,6 @@ struct EngineRepeatTests {
         #expect(await w.reminders.created.isEmpty)
         #expect(w.links.links.map(\.repeatMode) == [nil] && w.links.links[0].thingsId == "OCC1")
         #expect(r.log.filter { $0.level == .info && $0.message.contains("no repeat-after-completion") }.count == 1)
-        // Completing the occurrence completes the plain reminder; the next occurrence gets a fresh reminder.
         await w.things.edit("OCC1") { $0.status = .completed; $0.stopDate = Date() }
         try await w.sync()
         #expect(await w.reminders.item(all[0].id)?.completed == true)
@@ -321,7 +313,6 @@ struct EngineRepeatTests {
         let plainId = first.thingsId
         let plain = await w.things.task(plainId)
         #expect(plain?.recurrence == nil && plain?.isRepeating == false)
-        // Completing the plain to-do advances the reminder (no date) and a fresh to-do replaces it.
         await w.things.edit(plainId) { $0.status = .completed; $0.stopDate = Date() }
         try await w.sync()
         let completions = await w.reminders.completions
@@ -340,7 +331,6 @@ struct EngineRepeatTests {
         var w = await world()
         let rule = RepeatRule(frequency: .weekly, weekdays: [1])
         await w.reminders.add(repeatingReminder("r1", rule: rule, due: DueDate(day: "2026-11-16")))
-        // Make Things unable to hold it by forcing the fallback path: use an unrecognised-rule reminder first, then give it a rule.
         var link = LinkRecord(reminderId: "r1", thingsId: "PLAIN", mappingId: "L1",
                               fingerprint: Fingerprint(title: "Water plants", notes: "", due: DueDate(day: "2026-11-09"), completed: false, completionDay: nil),
                               repeatMode: .reminderRepeats)
@@ -351,7 +341,6 @@ struct EngineRepeatTests {
         #expect(await w.things.task("PLAIN")?.status == .completed)
         let current = try #require(w.links.links.first)
         #expect(current.thingsId != "PLAIN")
-        // Things can hold this rule, so the replacement is a repeating to-do and the pair is a template pair from here on.
         let fresh = try #require(await w.things.task(current.thingsId))
         #expect(fresh.isTemplate && fresh.recurrence == rule && fresh.nextDay == "2026-11-16")
         #expect(current.repeatMode == .template && current.fingerprint.rule == rule && !current.awaitingReplacement)
@@ -359,7 +348,6 @@ struct EngineRepeatTests {
         #expect(try await w.sync().changeCount == 0)
     }
 
-    /// A `.reminderRepeats` pair on Monday weekly, due Mon 16, whose Things side is the plain to-do "PLAIN".
     private func reminderOnlyWorld(recordedRule: RepeatRule?) async -> World {
         var w = await world()
         let monday = RepeatRule(frequency: .weekly, weekdays: [1])
@@ -373,9 +361,6 @@ struct EngineRepeatTests {
         return w
     }
 
-    /// Regression: with only the reminder repeating, a rule change whose new due date is the new rule's next
-    /// occurrence was read as an advance, which completed the open to-do. Monday weekly becomes Tuesday weekly, due
-    /// moves from Mon 16 to Tue 17.
     @Test func reminderOnlyRuleAndDueChangedTogetherMovesTheToDo() async throws {
         var w = await reminderOnlyWorld(recordedRule: RepeatRule(frequency: .weekly, weekdays: [1]))
         let tuesday = RepeatRule(frequency: .weekly, weekdays: [2])
@@ -394,7 +379,6 @@ struct EngineRepeatTests {
         #expect(try await w.sync().changeCount == 0)
     }
 
-    /// A link saved before the rule was recorded: the first pass records it without writing anything.
     @Test func reminderOnlyPairWithNoRecordedRuleRecordsIt() async throws {
         var w = await reminderOnlyWorld(recordedRule: nil)
         #expect(try await w.sync().changeCount == 0)
@@ -443,7 +427,6 @@ struct EngineRepeatTests {
         #expect(w.links.links.first?.repeatMode == nil)
     }
 
-    /// A synced template pair as Things holds one: an open occurrence on Mon 2026-11-16 and the next day on 2026-11-23.
     private func stoppablePair() async throws -> World {
         var w = await world()
         await w.things.add(template(next: "2026-11-23", created: 1))
@@ -462,25 +445,21 @@ struct EngineRepeatTests {
         let r = try await w.sync()
         #expect(r.failures == 0 && r.unlinked == 0 && r.deletedInThings == 0 && r.createdInReminders == 0)
         #expect(await w.things.stops == ["TPL"])
-        // The link is on the occurrence the Stop commit detached, not on the to-do it made for the next day.
         let link = try #require(w.links.links.first)
         #expect(w.links.links.count == 1 && link.reminderId == rid && link.thingsId == "OCC1")
         #expect(link.repeatMode == nil && link.fingerprint.rule == nil && link.fingerprint.due == DueDate(day: "2026-11-16"))
         #expect(await w.things.task("TPL") == nil)
         let kept = try #require(await w.things.task("OCC1"))
         #expect(!kept.isRepeating && !kept.isOccurrence && !kept.trashed && kept.startDate == "2026-11-16")
-        // The only other write is the trash of that next-day to-do: Things shows the item once.
         let writes = await w.things.updates
         #expect(writes.count == 1 && writes[0].0 != "OCC1" && writes[0].1 == ThingsTodoPatch(trashed: true))
         let extra = try #require(await w.things.task(writes[0].0))
         #expect(extra.trashed && extra.startDate == "2026-11-23")
         #expect(await w.things.all().filter { !$0.trashed }.map(\.id) == ["OCC1"])
         #expect(await w.reminders.item(rid)?.due == DueDate(day: "2026-11-16"))
-        // Neither the trashed to-do nor anything else comes back as a second reminder.
         await w.things.clearRecords()
         #expect(try await w.sync().changeCount == 0)
         #expect(await w.reminders.all(in: "L1").count == 1 && w.links.links.count == 1)
-        // From here on it is an ordinary pair.
         await w.reminders.edit(rid) { $0.completed = true; $0.completionDate = Date() }
         try await w.sync()
         #expect(await w.things.task("OCC1")?.status == .completed)
@@ -513,7 +492,6 @@ struct EngineRepeatTests {
         let plain = try #require(await w.things.task(link.thingsId))
         #expect(!plain.isRepeating && !plain.trashed && plain.title == "Water plants" && plain.projectId == "P1")
         #expect(plain.startDate == due.day && link.fingerprint.due == due)
-        // Nothing is trashed: the new to-do is the only open one.
         let writes = await w.things.updates
         #expect(writes.allSatisfy { $0.0 == link.thingsId && $0.1.trashed == nil })
         #expect(await w.things.all().filter { !$0.trashed && $0.status == .open }.map(\.id) == [link.thingsId])
@@ -522,7 +500,6 @@ struct EngineRepeatTests {
         #expect(await w.reminders.all(in: "L1").count == 1)
     }
 
-    /// A pair whose template has two open occurrences (Mon 2026-11-09 was never done) and its next day on 2026-11-23.
     private func pairWithTwoOccurrences(due: String) async throws -> (World, String) {
         var w = try await stoppablePair()
         await w.things.add(occurrence("OCC0", day: "2026-11-09"))
@@ -541,7 +518,6 @@ struct EngineRepeatTests {
         #expect(writes.count == 1 && writes[0].1 == ThingsTodoPatch(trashed: true))
         #expect(await w.things.task(writes[0].0)?.trashed == true)
         #expect(r.log.contains { $0.message.contains("1 other open to-do of the repeat stays in Things, not linked") })
-        // The other occurrence is a plain to-do of the list now: it gets its own reminder, and the trashed one none.
         let leftover = try #require(await w.things.task("OCC0"))
         #expect(!leftover.trashed && !leftover.isOccurrence)
         let next = try await w.sync()
@@ -556,7 +532,6 @@ struct EngineRepeatTests {
         let r = try await w.sync()
         #expect(r.failures == 0)
         #expect(w.links.links.count == 1 && w.links.links[0].reminderId == rid && w.links.links[0].thingsId == "OCC0")
-        // The reminder's date reaches the linked to-do as an ordinary update, after the trash of the next-day to-do.
         let writes = await w.things.updates
         #expect(writes.count == 2 && writes[0].1 == ThingsTodoPatch(trashed: true))
         #expect(writes[1].0 == "OCC0" && writes[1].1.when == .some(DueDate(day: "2026-11-18")))
@@ -613,7 +588,6 @@ struct EngineRepeatTests {
         #expect(link.thingsId == "N1" && link.repeatMode == nil && link.fingerprint.rule == nil && link.fingerprint.due == DueDate(day: "2026-11-23"))
         let stops = await w.things.stops, thingsWrites = await w.things.updates
         #expect(stops.isEmpty && thingsWrites.isEmpty, "nothing is written to Things")
-        // The occurrence Things detached is a plain to-do now and syncs as one.
         #expect(w.links.links.contains { $0.thingsId == "OCC1" && $0.repeatMode == nil })
         #expect(await w.reminders.all(in: "L1").count == 2)
         #expect(try await w.sync().changeCount == 0)
@@ -659,7 +633,7 @@ struct EngineRepeatTests {
         try await w.sync()
         #expect(w.links.links[0].copySide == .things)
         let tid = w.links.links[0].thingsId
-        await w.things.add(occurrence("OCCX", of: tid, day: "2026-11-16"))   // Things generated it from our template
+        await w.things.add(occurrence("OCCX", of: tid, day: "2026-11-16"))
         let engine = SyncEngine(things: w.things, reminders: w.reminders)
         let report = try await engine.teardown(config: w.config, links: w.links, listId: "L1", removeCopies: true, removeMapping: false)
         #expect(report.failures == 0)
@@ -680,7 +654,6 @@ struct EngineRepeatTests {
         #expect(task.recurrence == nil && task.templateId == nil && task.isTemplate)
         let item = try JSONDecoder().decode(ReminderItem.self, from: Data(#"{"id":"1","listId":"L","title":"t","notes":"","completed":false,"isRepeating":true}"#.utf8))
         #expect(item.recurrence == nil && item.isRepeating)
-        // New state round-trips.
         var l = LinkRecord(reminderId: "1", thingsId: "T", mappingId: "L1",
                            fingerprint: Fingerprint(title: "a", notes: "", due: nil, completed: false, completionDay: nil, rule: monday), repeatMode: .template)
         l.copySide = .things

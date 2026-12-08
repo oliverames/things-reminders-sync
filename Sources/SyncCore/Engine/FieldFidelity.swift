@@ -1,9 +1,5 @@
 import Foundation
 
-// Field fidelity (docs/SPEC.md "Field fidelity"): links, notes Markdown, flagged, tags and subtasks. Every field here is
-// merged three-way against the stored fingerprint, patches carry only what changed, and a write that did not take keeps
-// the old fingerprint so it is retried (and a delete is never mistaken for "never synced").
-
 // MARK: - Notes and link rendering
 
 enum NotesLink {
@@ -12,8 +8,6 @@ enum NotesLink {
         return t
     }
 
-    /// How Reminders shows Things notes: the trailing link line becomes the rich link when the reminder has none (or
-    /// the same one); a different link stays in the notes as text. Markdown is rendered as plain text.
     static func render(thingsNotes: String, existingURL: String?) -> (notes: String, url: String?) {
         let (body, trail) = NoteFormatting.splitTrailingURL(thingsNotes, known: existingURL)
         guard let trail else { return (NoteFormatting.plainText(fromMarkdown: thingsNotes), existingURL) }
@@ -21,13 +15,11 @@ enum NotesLink {
         return (NoteFormatting.plainText(fromMarkdown: thingsNotes), existingURL)
     }
 
-    /// Things notes carrying the reminder's text and link.
     static func thingsNotes(notes: String, url: String?) -> String {
         guard let url else { return notes.trimmingCharacters(in: .whitespacesAndNewlines) }
         return NoteFormatting.appendingURL(url, to: notes)
     }
 
-    /// Things notes with the link line `old` swapped for `new` (added when `old` is not the trailing line).
     static func replacingTrailingURL(in notes: String, old: String?, new: String?) -> String {
         var base = notes
         let (body, trail) = NoteFormatting.splitTrailingURL(notes, known: old)
@@ -37,7 +29,6 @@ enum NotesLink {
     }
 }
 
-/// What the notes triple (Things notes, Reminders notes, rich link) needs this pass.
 struct NotesOutcome {
     var thingsNotes: String?
     var reminderNotes: String?
@@ -50,7 +41,7 @@ struct NotesOutcome {
 
 struct FlagOutcome {
     var reminderFlag: Bool?
-    var thingsTag: Bool?       // add (true) or remove (false) the flagged tag
+    var thingsTag: Bool?
     var fp: Bool?
 }
 
@@ -71,44 +62,30 @@ struct ChecklistOutcome {
     var subtaskOps: [SubtaskOp] = []
     var thingsChanges: [ThingsChecklistChange] = []
     var fp: [Fingerprint.ChecklistEntry]
-    /// Keys the Reminders side was asked to change (verified by a re-read afterwards).
     var touched: Set<String> = []
 }
 
-/// Tags the engine may sync: titles that exist in Things, minus the flagged tag and every tag a tag-mode list owns.
 struct TagEnvironment {
     var flaggedId: String?
-    /// The existing tag `SyncConfig.priorityTag` names; nil when priority is not synced.
     var priorityId: String?
-    /// Mappable tag key (see `key`) -> Things tag id. When several Things tags share a key, the first by title
-    /// (the oldest id among equal titles).
     var idByKey: [String: String] = [:]
-    /// The same key -> the title as Things spells it.
     var titleByKey: [String: String] = [:]
-    /// Mappable tag title exactly as Things spells it -> its id. Only read when several tags share a key.
     var idByTitle: [String: String] = [:]
 
-    /// The one normalization for matching a Things tag title with a Reminders tag: a leading "#" dropped, all
-    /// whitespace removed, lowercased. Reminders tags are hashtags: they hold no whitespace ("TRS Assign" is stored
-    /// as "TRSAssign") and `#errands` and `#Errands` are one tag.
     static func key(_ title: String) -> String { reminderForm(title).lowercased() }
 
-    /// A tag title as Reminders stores it: no leading "#", no whitespace, case kept.
     static func reminderForm(_ title: String) -> String {
         var scalars = title.unicodeScalars.filter { !$0.properties.isWhitespace }[...]
         while scalars.first == "#" { scalars = scalars.dropFirst() }
         return String(String.UnicodeScalarView(scalars))
     }
 
-    /// Tags ready for one Reminders write: each in `reminderForm`, empty ones dropped, one per key (the first wins).
     static func reminderTags(_ titles: [String]) -> [String] {
         var seen = Set<String>(), out: [String] = []
         for form in titles.map(reminderForm) where !form.isEmpty && seen.insert(form.lowercased()).inserted { out.append(form) }
         return out
     }
 
-    /// The Things tag a reminder's tag with this key means: the one titled exactly like one of the reminder's own
-    /// spellings of it when several Things tags share the key, otherwise the key's tag.
     func id(forKey key: String, reminderTags: [String]) -> String? {
         for name in reminderTags where TagEnvironment.key(name) == key {
             if let id = idByTitle[TagEnvironment.reminderForm(name)] ?? idByTitle[name] { return id }
@@ -129,7 +106,6 @@ extension SyncPass {
         if !wanted.isEmpty { env.flaggedId = sorted.first { $0.title == wanted }?.id }
         var excluded: Set<String> = Set(config.mappings.filter { $0.mode == .tag }.compactMap(\.targetId))
         if let f = env.flaggedId { excluded.insert(f) }
-        // `priorityTag` works like the flag tag: an existing tag found by its exact title, never synced as a tag.
         let priority = (config.priorityTag ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !priority.isEmpty {
             var why: String?
@@ -140,8 +116,6 @@ extension SyncPass {
             } else { why = "Things has no tag titled \"\(priority)\" (this app never creates one)" }
             if let why, isFull { log(.info, "Priority is not synced: \(why)") }
         }
-        // A list's `alwaysTag` is an existing tag (exact title first, then without case). It is never synced as a tag,
-        // and a list that syncs one way from Things does not put it on anything (the app writes nothing to Things there).
         for m in config.mappings {
             guard let wanted = m.alwaysTag?.trimmingCharacters(in: .whitespacesAndNewlines), !wanted.isEmpty else { continue }
             guard let tag = sorted.first(where: { $0.title == wanted }) ?? sorted.first(where: { $0.title.lowercased() == wanted.lowercased() }) else {
@@ -162,7 +136,6 @@ extension SyncPass {
             if env.idByTitle[tag.title] == nil { env.idByTitle[tag.title] = tag.id; shared[key, default: []].append(tag.title) }
             if env.idByKey[key] == nil { env.idByKey[key] = tag.id; env.titleByKey[key] = tag.title }
         }
-        // Reminders cannot tell such tags apart, so each full pass says once which one its tag means.
         for (_, titles) in shared.sorted(by: { $0.key < $1.key }) where titles.count > 1 && isFull {
             let names = titles.map { "\"\($0)\"" }.joined(separator: ", ")
             log(.info, "The Things tags \(names) are the same tag in Reminders (tags there have no spaces and ignore case). A reminder tag means the one with exactly its title, otherwise \"\(titles[0])\"")
@@ -173,10 +146,6 @@ extension SyncPass {
         }
     }
 
-    /// `createMissingTags`: makes a Things tag for every tag of a syncing reminder that Things has no tag for (no tag
-    /// with the same `TagEnvironment.key`, so "TRSAssign" never makes a second tag beside "TRS Assign"). Never for a title one of the `alwaysTag`, `flaggedTagTitle` or
-    /// `priorityTag` settings names: those tags must exist. The tag is recorded in the ownership ledger as created by
-    /// this app, and the tag sync that follows in this pass puts it on the to-do.
     func createMissingTags() async {
         guard config.createMissingTags, isFull || remindersChanged else { return }
         let key = TagEnvironment.key
@@ -188,7 +157,6 @@ extension SyncPass {
         for link in store.links { linkedThrough[link.reminderId] = link.mappingId }
         var wanted: [String: (title: String, mappingId: String)] = [:]
         for r in remindersById.values.sorted(by: { $0.id < $1.id }) where !r.tags.isEmpty {
-            // Only reminders whose tags will be written to Things: linked ones, and open ones about to get a to-do.
             let mappingId: String
             if let linked = linkedThrough[r.id] { mappingId = linked }
             else if !r.completed, !store.detachedReminderIds.contains(r.id), !Fingerprint.normalize(r.title).isEmpty { mappingId = r.listId }
@@ -196,7 +164,6 @@ extension SyncPass {
             guard let m = activeById[mappingId], m.direction != .thingsToReminders else { continue }
             for name in r.tags {
                 let title = TagEnvironment.reminderForm(Fingerprint.normalize(name)), k = key(title)
-                // A title with a comma cannot be written back to Reminders, so it never syncs.
                 guard !title.isEmpty, !title.contains(","), !taken.contains(k), wanted[k] == nil else { continue }
                 wanted[k] = (title, m.id)
             }
@@ -214,19 +181,15 @@ extension SyncPass {
         }
     }
 
-    /// Keys of the to-do's tags that can sync.
     func thingsTagKeys(_ t: ThingsTask) -> Set<String> {
         Set(t.tagIds.compactMap { snapshot.tags[$0]?.title }.map(TagEnvironment.key).filter { tagEnv.idByKey[$0] != nil })
     }
 
     // MARK: Notes
 
-    /// One-way notes: only the source's notes (or link) are copied, and nothing is written to the source. A change
-    /// made only on the receiver is left alone, with the fingerprint unchanged, until the source's notes change.
     func decideNotesOneWay(base: Fingerprint?, reminder r: ReminderItem, task t: ThingsTask, source: Side) -> NotesOutcome {
         let tn = Fingerprint.normalize(t.notes), nn = Fingerprint.normalize(r.notes)
         let u = NotesLink.clean(r.url)
-        // Reminders gets the rendering of the Things notes; a link line becomes the rich link when the reminder has none.
         func toReminders() -> NotesOutcome {
             let (rn, ru) = NotesLink.render(thingsNotes: t.notes, existingURL: u)
             var out = NotesOutcome(fpNotes: tn, fpRemindersNotes: Fingerprint.normalize(rn), fpURL: ru)
@@ -240,7 +203,6 @@ extension SyncPass {
             return out
         }
         guard let base else {
-            // First link: a source with no notes leaves the receiver's notes alone; a reminder with only a link adds its line.
             let asIs = NotesOutcome(fpNotes: tn, fpRemindersNotes: nn, fpURL: u)
             switch source {
             case .things: return tn.isEmpty ? asIs : toReminders()
@@ -268,8 +230,6 @@ extension SyncPass {
         let tn = Fingerprint.normalize(t.notes), nn = Fingerprint.normalize(r.notes)
         let u = NotesLink.clean(r.url)
 
-        // First link: Things is authoritative for text, an empty side never replaces a filled one, and the links are
-        // united (a reminder's link that Things lacks is appended; a Things link line becomes the rich link).
         guard let base else {
             if tn.isEmpty {
                 let wanted = NotesLink.thingsNotes(notes: r.notes, url: u)
@@ -286,8 +246,6 @@ extension SyncPass {
             return out
         }
 
-        // Links saved before field fidelity stored one notes value that both sides shared and no link. A reminder link
-        // that already appears in the Things notes is in sync; one that does not is a change on the Reminders side.
         let legacy = base.remindersNotes == nil
         let t0 = base.notes
         let n0 = base.remindersNotes ?? base.notes
@@ -296,14 +254,12 @@ extension SyncPass {
 
         if !tCh && !textR && !linkR { return NotesOutcome(fpNotes: t0, fpRemindersNotes: n0, fpURL: u0) }
 
-        // Both are renderings of the same text: accept without writing (no ping-pong, nothing synthesized over user text).
         let (rn, ru) = NotesLink.render(thingsNotes: t.notes, existingURL: u)
         if Fingerprint.normalize(rn) == nn, ru == u, u == nil || NoteFormatting.containsLink(u!, in: t.notes) || u == u0 {
             return NotesOutcome(fpNotes: tn, fpRemindersNotes: nn, fpURL: u)
         }
 
         if textR && (!tCh || later == .reminders) {
-            // The reminder's text was edited (and wins any conflict): it replaces the Things notes as plain text.
             let wanted = NotesLink.thingsNotes(notes: r.notes, url: u)
             var out = NotesOutcome(fpNotes: Fingerprint.normalize(wanted), fpRemindersNotes: nn, fpURL: u)
             if out.fpNotes != tn { out.thingsNotes = wanted }
@@ -311,8 +267,6 @@ extension SyncPass {
             return out
         }
         if tCh {
-            // Things edited the notes: Reminders gets the plain rendering (and the link line becomes the rich link). A link
-            // change made in Reminders meanwhile is carried into the Things notes first.
             var wantedThings = t.notes
             if linkR { wantedThings = NotesLink.replacingTrailingURL(in: t.notes, old: u0, new: u) }
             let (rn2, ru2) = NotesLink.render(thingsNotes: wantedThings, existingURL: u)
@@ -323,7 +277,6 @@ extension SyncPass {
             out.conflict = textR
             return out
         }
-        // Only the reminder's link changed: swap the link line in the Things notes, leave its Markdown alone.
         let wanted = NotesLink.replacingTrailingURL(in: t.notes, old: u0, new: u)
         var out = NotesOutcome(fpNotes: Fingerprint.normalize(wanted), fpRemindersNotes: nn, fpURL: u)
         if out.fpNotes != tn { out.thingsNotes = wanted }
@@ -337,18 +290,14 @@ extension SyncPass {
         return decideSwitch(reminder: r.flagged, things: t.tagIds.contains(fid), base: base?.flagged ?? false, source: source)
     }
 
-    /// Priority "high" against the priority tag, by the flag's rule. `reminderFlag` true sets "high"; false sets
-    /// "none", which only happens when the reminder is "high" now. Other priorities are never written.
     func decidePriority(base: Fingerprint?, reminder r: ReminderItem, task t: ThingsTask, source: Side? = nil) -> FlagOutcome {
         guard let pid = tagEnv.priorityId else { return FlagOutcome(fp: base?.priorityHigh) }
         return decideSwitch(reminder: r.priority == .high, things: t.tagIds.contains(pid), base: base?.priorityHigh ?? false, source: source)
     }
 
-    /// One on/off value held by Reminders and by a Things tag, against the value both last agreed on.
     func decideSwitch(reminder rf: Bool, things tf: Bool, base b: Bool, source: Side?) -> FlagOutcome {
         if rf == tf { return FlagOutcome(fp: rf) }
         if let source {
-            // One way: the source's flag is copied when it changed; a flag only the receiver changed is ignored.
             let s = source == .reminders ? rf : tf
             if s == b { return FlagOutcome(fp: s) }
             return source == .reminders ? FlagOutcome(thingsTag: s, fp: s) : FlagOutcome(reminderFlag: s, fp: s)
@@ -360,16 +309,12 @@ extension SyncPass {
     // MARK: Tags
 
     func decideTags(base: Fingerprint?, reminder r: ReminderItem, task t: ThingsTask, source: Side? = nil) -> TagOutcome {
-        // Everything compares by `TagEnvironment.key`: a reminder's `#errands` and the Things tag "Errands" are the
-        // same tag, and so are `#TRSAssign` and "TRS Assign".
         let key = TagEnvironment.key
         let mappable = Set(tagEnv.idByKey.keys)
         let rset = Set(r.tags.map(key)).intersection(mappable)
         let tset = thingsTagKeys(t)
         let b = Set((base?.tags ?? []).map(key)).intersection(mappable)
         if let source {
-            // One way: a tag added to or removed from the source is added to or removed from the receiver. Tags only
-            // the receiver gained or lost are ignored, and the agreed set is the source's.
             let sset = source == .reminders ? rset : tset, vset = source == .reminders ? tset : rset
             let adds = sset.subtracting(b).subtracting(vset), removes = b.subtracting(sset).intersection(vset)
             var out = TagOutcome(fp: sset.compactMap { tagEnv.titleByKey[$0] }.sorted())
@@ -383,14 +328,11 @@ extension SyncPass {
         }
         let final = b.subtracting(b.subtracting(rset)).subtracting(b.subtracting(tset)).union(rset.subtracting(b)).union(tset.subtracting(b))
         var out = TagOutcome(fp: final.compactMap { tagEnv.titleByKey[$0] }.sorted())
-        // Things: carry the tags with those titles; removal covers every tag of the to-do with a removed title.
         out.thingsAdd = final.subtracting(tset).sorted().compactMap { tagEnv.id(forKey: $0, reminderTags: r.tags) }
         let removeKeys = tset.subtracting(final)
         out.thingsRemove = t.tagIds.filter { id in snapshot.tags[id].map { removeKeys.contains(key($0.title)) } ?? false }
-        // Reminders: every tag without a Things counterpart is kept as it is, and a tag it already has keeps its spelling.
         let kept = r.tags.filter { !mappable.contains(key($0)) || final.contains(key($0)) }
         let added = final.subtracting(rset).sorted().compactMap { tagEnv.titleByKey[$0] }
-        // What is sent is in the form Reminders stores (no whitespace), one tag per key.
         if !added.isEmpty || kept.count != r.tags.count { out.reminderTags = TagEnvironment.reminderTags(kept + added) }
         return out
     }
@@ -398,8 +340,6 @@ extension SyncPass {
     // MARK: Checklist
 
     func decideChecklist(base: Fingerprint?, reminder r: ReminderItem, task t: ThingsTask, mapping: ListMapping? = nil) -> ChecklistOutcome {
-        // Checklist writes to Things use the shapes sampled from the Things app (docs/SPEC.md); `syncChecklists` (the
-        // list's own setting, else the global one) turns them off.
         let write = writesChecklists(mapping)
         let source = mapping?.direction.source
         func unique<T>(_ items: [T], title: (T) -> String) -> [(key: String, item: T)] {
@@ -426,16 +366,13 @@ extension SyncPass {
             func keep(_ title: String, _ done: Bool) { out.fp.append(.init(title: title, done: done)) }
             func keepBase() { if let b { out.fp.append(b) } }
             if let source {
-                // One way: an item added, removed, completed or reopened on the source is copied to the receiver. What
-                // only the receiver changed is ignored, and the agreed entry stays the source's. Things is only
-                // written when checklist writes are on; Reminders always is.
                 let s: (title: String, done: Bool)? = source == .reminders ? rs.map { ($0.title, $0.completed) } : ts.map { ($0.title, $0.completed) }
                 let receiverDone: Bool? = source == .reminders ? ts?.completed : rs?.completed
                 let canWrite = source == .things || write
                 switch (s, receiverDone) {
                 case let (s?, v?):
                     if s.done == v { keep(ts?.title ?? s.title, s.done); break }
-                    guard b.map({ s.done != $0.done }) ?? s.done else {   // only the receiver differs (first sight: an open source item)
+                    guard b.map({ s.done != $0.done }) ?? s.done else {
                         if b != nil { keepBase() } else { keep(s.title, s.done) }
                         break
                     }
@@ -444,13 +381,13 @@ extension SyncPass {
                     if source == .things, let rs { out.subtaskOps.append(.setCompleted(id: rs.id, done: s.done)); out.touched.insert(key) }
                     keep(s.title, s.done)
                 case let (s?, nil):
-                    guard b == nil else { keepBase(); break }   // the receiver removed it: ignored
+                    guard b == nil else { keepBase(); break }
                     guard canWrite else { break }
                     if source == .reminders { out.thingsChanges.append(.add(title: s.title, completed: s.done)) }
                     else { out.addSubtasks.append(s.title); out.touched.insert(key) }
                     keep(s.title, s.done)
                 case (nil, _?):
-                    guard b != nil else { break }               // added on the receiver: ignored
+                    guard b != nil else { break }
                     guard canWrite else { keepBase(); break }
                     if source == .reminders, let ts { out.thingsChanges.append(.delete(id: ts.id)) }
                     if source == .things, let rs { out.subtaskOps.append(.delete(id: rs.id)); out.touched.insert(key) }
@@ -462,7 +399,7 @@ extension SyncPass {
             case let (rs?, ts?):
                 var final = rs.completed
                 if rs.completed != ts.completed {
-                    if b == nil { final = true }                       // first sight: completed beats open
+                    if b == nil { final = true }
                     else if rs.completed != b!.done { final = rs.completed }
                     else { final = ts.completed }
                 }
@@ -474,20 +411,17 @@ extension SyncPass {
                 if applied { keep(ts.title, final) } else { keepBase() }
             case let (rs?, nil):
                 if b == nil {
-                    // Added in Reminders.
                     if write { out.thingsChanges.append(.add(title: rs.title, completed: rs.completed)); keep(rs.title, rs.completed) }
                 } else {
-                    // Agreed before, gone from Things: remove the subtask.
                     out.subtaskOps.append(.delete(id: rs.id)); out.touched.insert(key)
                 }
             case let (nil, ts?):
                 if b == nil {
-                    // Added in Things (a completed one is completed on the next pass, once the subtask has an id).
                     out.addSubtasks.append(ts.title); out.touched.insert(key); keep(ts.title, ts.completed)
                 } else if write {
                     out.thingsChanges.append(.delete(id: ts.id))
                 } else {
-                    keepBase()   // removed in Reminders; the Things item is only removed once checklist writes are on
+                    keepBase()
                 }
             case (nil, nil):
                 break
@@ -498,15 +432,13 @@ extension SyncPass {
 
     // MARK: Merge hook
 
-    /// Adds the notes, flag, tag and checklist decisions to a plan. Notes edited on both sides go to the side whose
-    /// notes changed later; the flag, tags and checklist merge by their own rules and use no times.
     func mergeFields(into plan: inout MergePlan, base: Fingerprint?, reminder r: ReminderItem, task t: ThingsTask, mapping: ListMapping? = nil) {
         let source = mapping?.direction.source
         let n = decideNotes(base: base, reminder: r, task: t, later: laterSide(.notes, r, t), source: source)
         plan.reminderPatch.notes = n.reminderNotes
         plan.reminderPatch.url = n.reminderURL
         plan.thingsPatch.notes = n.thingsNotes
-        if n.thingsNotes != nil { plan.thingsPatch.notesBase = t.notes }   // refused if Things edits the notes meanwhile
+        if n.thingsNotes != nil { plan.thingsPatch.notesBase = t.notes }
         if n.conflict { plan.conflicts.append("notes") }
         plan.fingerprint.notes = n.fpNotes; plan.fingerprint.remindersNotes = n.fpRemindersNotes; plan.fingerprint.url = n.fpURL
 
@@ -543,10 +475,6 @@ extension SyncPass {
 
     // MARK: Settling after the Reminders write
 
-    /// Compares what RemCTL reports after a write with what the plan expected, and keeps the OLD fingerprint value for
-    /// every field that did not take (the next pass retries it). On a first link there is no old value, so the actual
-    /// state is recorded. `actual` is the item the update returned (nil when nothing was sent); `afterwards` is a re-read
-    /// of the reminder used for its subtasks.
     func settle(_ plan: inout MergePlan, actual: ReminderItem?, afterwards: ReminderItem?, title: String) {
         let base = plan.base
         if let actual {
@@ -597,8 +525,6 @@ extension SyncPass {
         }
     }
 
-    /// Runs the subtask completions and deletions of a plan (each through the subtask's own id) and re-reads the
-    /// reminder when its subtasks were touched. Returns the re-read item (nil when none was needed).
     func runSubtaskWrites(_ plan: MergePlan, reminder id: String, listId: String) async throws -> ReminderItem? {
         for op in plan.subtaskOps {
             switch op {
@@ -612,7 +538,6 @@ extension SyncPass {
 
     // MARK: New partners
 
-    /// What a Things to-do made from a reminder carries, and the matching fingerprint fields.
     struct ThingsFields {
         var notes: String
         var tagIds: [String]
@@ -648,7 +573,6 @@ extension SyncPass {
                             flagged: flagged, tags: titles.sorted(), entries: entries, priorityHigh: priorityHigh)
     }
 
-    /// The fingerprint of a reminder that was just copied to Things.
     func fingerprint(forNewThingsFrom r: ReminderItem, group: String?, fields f: ThingsFields) -> Fingerprint {
         var fp = Fingerprint(reminder: r, days: days, group: group)
         fp.notes = Fingerprint.normalize(f.notes)
@@ -661,9 +585,7 @@ extension SyncPass {
         return fp
     }
 
-    /// Creates the reminder for a Things to-do: notes and the link line split, then flag, tags, link and subtasks in a
-    /// second call (RemCTL needs `private` for them). If that call fails the reminder still exists, so the link is kept
-    /// and the notes fingerprint is left stale, which makes the next pass retry the rest.
+    /// Flag, tags, link and subtasks go in a second call (RemCTL needs `private` for them); if it fails the notes fingerprint stays stale so the next pass retries.
     func createReminderCopy(from t: ThingsTask, mapping m: ListMapping, due: DueDate?, completed: Bool, completionDate: Date?,
                             section: String?, recurrence: RepeatRule? = nil) async throws -> (reminder: ReminderItem, fingerprint: Fingerprint) {
         let (notes, url) = NotesLink.render(thingsNotes: t.notes, existingURL: nil)
@@ -674,7 +596,6 @@ extension SyncPass {
         var plan = MergePlan(fingerprint: fp)
         var empty = created
         empty.url = nil; empty.tags = []; empty.flagged = false; empty.subtasks = []; empty.priority = .none
-        // The same decisions as for an existing pair, from a reminder that has nothing yet.
         let tagsOnly = decideTags(base: nil, reminder: empty, task: t)
         let flag = decideFlag(base: nil, reminder: empty, task: t)
         let list = decideChecklist(base: nil, reminder: empty, task: t)
@@ -705,7 +626,7 @@ extension SyncPass {
         } catch {
             log(.warning, "Created reminder \"\(t.title)\" but could not add its link, flag, priority, tags or subtasks: \(error.localizedDescription); it will be retried")
             var stale = plan.fingerprint
-            if url != nil { stale.notes = "" }   // Things notes read as changed, so the link is written on the next pass
+            if url != nil { stale.notes = "" }
             stale.flagged = nil; stale.tags = nil; stale.checklist = nil; stale.priorityHigh = nil
             return (created, stale)
         }

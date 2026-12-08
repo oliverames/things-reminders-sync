@@ -1,8 +1,6 @@
 #!/bin/bash
 # Builds Things Reminders Sync with SwiftPM and assembles a signed .app bundle.
 # Usage: scripts/build-app.sh [debug|release]
-# Signs with the Developer ID identity and the hardened runtime. The app holds no Reminders permission:
-# Reminders access goes through RemCTL (its Capability Host holds the grant).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,7 +30,6 @@ sed -e "s/__BUNDLE_ID__/$BUNDLE_ID/" -e "s/__VERSION__/$VERSION/" -e "s/__BUILD_
   "$ROOT/Resources/Info.plist" > "$APP_DIR/Contents/Info.plist"
 plutil -lint "$APP_DIR/Contents/Info.plist"
 
-# Icon: draw an iconset with scripts/make-icon.swift, then convert. Skipped (with a warning) if it fails.
 ICON_TMP="$(mktemp -d)"
 if swift "$ROOT/scripts/make-icon.swift" "$ICON_TMP/AppIcon.iconset" \
    && iconutil -c icns "$ICON_TMP/AppIcon.iconset" -o "$APP_DIR/Contents/Resources/AppIcon.icns"; then

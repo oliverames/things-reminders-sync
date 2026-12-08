@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// `sectionsAsProjects`: Reminders sections <-> Things projects inside the area of an area-mode mapping.
-
 private func areaWorld(on: Bool = true) async -> World {
     let w = World(mappings: [ListMapping(id: "L1", listTitle: "L1", mode: .area, targetId: "A1", targetTitle: "Area",
                                          sectionsAsProjects: on)])
@@ -46,7 +44,7 @@ struct EngineSectionProjectsTests {
     @Test func anExistingProjectIsReusedAndNeverOwned() async throws {
         var w = await areaWorld()
         await w.things.add(areaProject("PX", "ERRANDS"))
-        await w.things.add(areaProject("PZ", "Errands", area: "A9"))   // same name in another area
+        await w.things.add(areaProject("PZ", "Errands", area: "A9"))
         await w.reminders.add(reminder("r1", "L1", "One", section: "errands"))
         try await w.sync()
         #expect(await w.things.task(thingsId(w, "r1"))?.projectId == "PX")
@@ -64,7 +62,6 @@ struct EngineSectionProjectsTests {
         #expect(await w.things.task(thingsId(w, "r1"))?.projectId == "PX")
         #expect(await w.things.task(created)?.trashed == true, "the app-created project is removed once empty")
         #expect(!w.links.ownedThings.contains { $0.id == created })
-        // Back out of the user's own project: that one is never removed.
         await w.reminders.edit("r1") { $0.section = "Errands"; $0.lastModified = Date() }
         try await w.sync()
         #expect(await projectTitle(w, of: thingsId(w, "r1")) == "Errands")

@@ -24,7 +24,7 @@ struct ThingsCloudIDTests {
         #expect(ThingsID.isValid("StNiG2avHMHrcvDVCZHHh5")) // native, 22 characters
         #expect(ThingsID.isValid("FAGR63ag8YZfXwXJx6E95")) // native, 21 characters
         #expect(!ThingsID.isValid("fq2hP6DE61h8fAqsQsHsEB")) // 129-bit value
-        #expect(!ThingsID.isValid("1HP7bZKWw9EJc6jZzUkCdT")) // leading "1" is a zero byte: 17 bytes
+        #expect(!ThingsID.isValid("1HP7bZKWw9EJc6jZzUkCdT"))
         #expect(!ThingsID.isValid("54ac9b6c-49ce-4f21-9079-74c1324f6a2a"))
         #expect(!ThingsID.isValid("0OIl0OIl0OIl0OIl0OIl0O"))
         #expect(!ThingsID.isValid(""))
@@ -181,7 +181,6 @@ struct ThingsCloudClientTests {
         #expect(p["nt"]?["ch"] == .number(Double(ThingsCRC32.checksum("2%"))))
         #expect(p["nt"]?["t"] == 1)
         #expect(p["tg"]?.array?.count == 1)
-        // Raw wire: numbers stay numbers, nulls stay null.
         let raw = String(decoding: try #require(commit.body), as: UTF8.self)
         #expect(raw.contains("\"sp\":null"))
         #expect(raw.contains("\"ss\":0"))
@@ -240,7 +239,7 @@ struct ThingsCloudClientTests {
 
         let anytime = try await patch(ThingsTodoPatch(when: .some(nil)))
         #expect(anytime["st"] == 1 && anytime["sr"] == .null && anytime["tir"] == .null && anytime["ato"] == .null)
-        #expect(anytime["sb"] == nil)   // not in This Evening, so the evening flag is not written
+        #expect(anytime["sb"] == nil)
 
         let reopen = try await patch(ThingsTodoPatch(completed: false))
         #expect(reopen["ss"] == 0 && reopen["sp"] == .null)
@@ -250,7 +249,7 @@ struct ThingsCloudClientTests {
 
         let move = try await patch(ThingsTodoPatch(placement: .project(project)))
         #expect(move["pr"] == .array([.string(project)]) && move["ar"] == [] && move["agr"] == [])
-        #expect(move["st"] == nil)   // already Anytime: the start state is left alone
+        #expect(move["st"] == nil)
 
         let trash = try await patch(ThingsTodoPatch(trashed: true))
         #expect(trash["tr"] == true)
@@ -266,11 +265,10 @@ struct ThingsCloudClientTests {
         let client = cloud.client()
         let id = try await client.createTodo(ThingsTodoDraft(title: "x"))
         #expect(cloud.commits.count == 2)
-        #expect(cloud.requests.filter { $0.url.hasSuffix("/history/KEY") }.count == 2) // head for the first ancestor, again after 409
+        #expect(cloud.requests.filter { $0.url.hasSuffix("/history/KEY") }.count == 2)
         #expect(cloud.commits[1].url.contains("ancestor-index=4"))
         _ = id
 
-        // After a refresh the index is known; our own write is applied locally and not re-pulled.
         let quiet = FakeThingsCloud(head: 0)
         let c = quiet.client()
         _ = try await c.refresh()
@@ -330,7 +328,6 @@ struct ThingsCloudSomedayTests {
         #expect(Set(p.keys) == Set(plain.keys))
         #expect(p["st"] == 2 && p["sb"] == 0 && p["sr"] == .null && p["tir"] == .null && p["ato"] == .null)
         #expect(plain["st"] == 1, "without the flag a to-do in a project is Anytime, as before")
-        // A date wins over the flag.
         let dated = try await client.createTodo(ThingsTodoDraft(title: "dated", when: DueDate(day: "2026-11-08"), placement: .project(project), someday: true))
         #expect(try cloud.commitBody(2)[dated]?["p"]?["sr"] == 1_794_096_000)
     }

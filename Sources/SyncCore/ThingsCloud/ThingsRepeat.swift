@@ -1,9 +1,6 @@
 import Foundation
 
-/// Things repeat rules (`rr`). The ONLY shapes this app reads or writes are the ones Things 3.24.2 itself
-/// wrote (docs/RECURRENCE.md). Things' format is undocumented and a malformed write can crash the Mac app,
-/// so there is exactly one builder (`rr(for:)`), one decoder (`rule(from:)`), and one validator
-/// (`problems(in:)`) that the commit path runs on every `rr` before anything is sent.
+/// Things' repeat format is undocumented and a malformed `rr` write can crash the Mac app: only the shapes Things 3.24.2 wrote are read or written.
 private extension JSONValue {
     /// An integer-valued number only (`int` truncates 1.5 to 1, which the validator must not accept).
     var exactInt: Int? {
@@ -13,7 +10,6 @@ private extension JSONValue {
 }
 
 enum ThingsRepeat {
-    /// `ed` for a rule that never ends.
     static let farFuture = 64_092_211_200.0
     static let keysFixed: Set<String> = ["fu", "fa", "of", "tp", "ia", "sr", "rc", "ts", "rrv", "ed"]
 
@@ -24,9 +20,6 @@ enum ThingsRepeat {
         switch fu { case 16: .daily; case 256: .weekly; case 8: .monthly; case 4: .yearly; default: nil }
     }
 
-    /// The `rr` object for a rule, or nil when the rule has no observed Things shape. `start` is the first
-    /// occurrence day. `anchors` are the `ia` and `sr` a rewritten rule gets: the caller passes the old rule's `sr`
-    /// and, as Things does, the template's current next day for `ia` (docs/RECURRENCE.md, "Rule edited").
     static func rr(for rule: RepeatRule, start: String, anchors: (ia: Double, sr: Double)? = nil) -> JSONValue? {
         guard rule.isWellFormed, let startTs = try? ThingsDates.timestamp(forDay: start) else { return nil }
         var of: [JSONValue] = []
@@ -71,7 +64,6 @@ enum ThingsRepeat {
         return problems(in: value).isEmpty ? value : nil
     }
 
-    /// The rule an `rr` holds, or nil when it is not exactly one of the observed shapes.
     static func rule(from rr: JSONValue) -> RepeatRule? {
         guard problems(in: rr).isEmpty, let o = rr.object, let fu = o["fu"]?.int, let freq = frequency(fu),
               let fa = o["fa"]?.int, let entries = o["of"]?.array else { return nil }
@@ -100,7 +92,6 @@ enum ThingsRepeat {
         return d
     }
 
-    /// Everything wrong with an `rr`; empty means it is one of the observed shapes.
     static func problems(in rr: JSONValue) -> [String] {
         guard let o = rr.object else { return ["rr must be an object"] }
         var out: [String] = []

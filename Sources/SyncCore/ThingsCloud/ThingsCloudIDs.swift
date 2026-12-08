@@ -1,8 +1,5 @@
 import Foundation
 
-/// Things ids are 16-byte UUIDs in Bitcoin-style base58 (leading zero bytes become leading "1"s).
-/// Things decodes every id into a 16-byte buffer and traps when an id needs more bytes. Twenty-two
-/// random base58 characters overflow about 45% of the time, which broke sync on 2026-11-09.
 enum ThingsID {
     static let alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8)
     static let byteCount = 16
@@ -13,11 +10,10 @@ enum ThingsID {
         return map
     }()
 
-    /// Arbitrary-precision base256 -> base58 by repeated multiply-and-carry over a digit array.
     static func encodeBase58(_ bytes: [UInt8]) -> String {
         var zeros = 0
         while zeros < bytes.count, bytes[zeros] == 0 { zeros += 1 }
-        var digits: [UInt8] = [] // base58 digits, least significant first
+        var digits: [UInt8] = []
         for byte in bytes {
             var carry = Int(byte)
             for i in digits.indices {
@@ -35,13 +31,12 @@ enum ThingsID {
         return String(decoding: out, as: UTF8.self)
     }
 
-    /// Number of bytes an id decodes to, or -1 when it is not base58 at all.
     static func base58ByteLength(_ id: String) -> Int {
         let chars = Array(id.utf8)
         if chars.isEmpty { return -1 }
         var zeros = 0
         while zeros < chars.count, chars[zeros] == alphabet[0] { zeros += 1 }
-        var bytes: [UInt8] = [] // base256, least significant first
+        var bytes: [UInt8] = []
         for ch in chars {
             guard let digit = digitOf[ch] else { return -1 }
             var carry = digit
@@ -81,7 +76,6 @@ enum ThingsCRC32 {
     }
 }
 
-/// One entry of a change map: `t` 0 create, 1 update, 2 delete; `e` the versioned entity; `p` properties.
 struct ThingsChange: Sendable, Equatable {
     var t: Int
     var e: String
@@ -99,8 +93,6 @@ enum ThingsChangeValidator {
     /// 2100-01-01; anything later is milliseconds or garbage.
     static let latestTimestamp = 4_102_444_800.0
 
-    /// Throws `ThingsCloudError.invalidChange` before anything reaches Things Cloud if a change carries
-    /// an id or date that the Things apps cannot decode. Every write funnels through the client's commit.
     static func validate(_ map: ThingsChangeMap) throws {
         var problems: [String] = []
         for (id, change) in map.sorted(by: { $0.key < $1.key }) {
@@ -129,7 +121,6 @@ enum ThingsChangeValidator {
                 if let icc = change.p["icc"], !icc.isNull, (icc.int ?? -1) < 0 { problems.append("\(id): icc must be an integer >= 0") }
             }
             if change.e.hasPrefix("ChecklistItem"), change.t != 2 {
-                // A checklist item belongs to exactly one task, has a title, a valid status and a finite sort index.
                 if change.t == 0 || change.p["ts"] != nil {
                     if (change.p["ts"]?.array?.count ?? 0) != 1 { problems.append("\(id): a checklist item needs exactly one parent task in ts") }
                 }
@@ -152,9 +143,6 @@ enum ThingsChangeValidator {
         if !problems.isEmpty { throw ThingsCloudError.invalidChange(problems) }
     }
 
-    /// References that do not point at a live item of the right kind in `db`: `pr` must be a project, `agr` a
-    /// heading, `ts` a to-do (none of them trashed), `ar` an area and `tg` tags. An item the same change map creates
-    /// counts as live; one it deletes does not. The id check above only proves an id is well formed, not that it exists.
     static func referenceProblems(in map: ThingsChangeMap, database db: ThingsDatabase) -> [String] {
         func taskKind(_ ref: String) -> ThingsTaskKind? {
             if let made = map[ref], made.t == 0, made.e.hasPrefix("Task") {

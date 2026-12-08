@@ -7,11 +7,9 @@ public struct Credentials: Sendable, Equatable {
     public init(email: String, password: String) { self.email = email; self.password = password }
 }
 
-/// Credential storage seam so tests never touch the real Keychain.
 public protocol CredentialStore: Sendable {
     func save(email: String, password: String) throws
     func load(email: String) throws -> String?
-    /// The stored account, whichever email it was saved under.
     func loadAccount() throws -> Credentials?
     func delete(email: String) throws
 }
@@ -23,7 +21,6 @@ public struct KeychainError: LocalizedError {
     }
 }
 
-/// Generic-password items: service `com.oliverames.ThingsRemindersSync`, account = email.
 public struct Keychain: CredentialStore {
     public static let defaultService = "com.oliverames.ThingsRemindersSync"
     public let service: String

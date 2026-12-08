@@ -1,16 +1,10 @@
 import Foundation
 
-/// RemCTL 2.5.0 recurrence (verified live, docs/RECURRENCE.md): the `--recurrence` grammar for the common
-/// rules, and the exported object (`frequency`, `interval`, `daysOfWeek`, `daysOfWeekDetailed`, `daysOfMonth`,
-/// `monthsOfYear`, `count`, `endDate`) which `--recurrence` / `recurrence` also accepts as JSON text. The object
-/// form is used only for rules the grammar cannot say: an end condition, the last day of the month, and yearly
-/// nth-weekday rules.
+/// The `--recurrence` grammar covers the common rules; the JSON object form is used only for end conditions, the last day of the month and yearly nth-weekday rules.
 enum RemCTLRecurrence {
     private static let dayTokens = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
     private static let ordinalTokens = [1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 5: "5th", -1: "last"]
 
-    /// The `recurrence` argument for `rule`, or nil when RemCTL cannot write it exactly. `due` is the reminder's
-    /// due day: a yearly rule without an explicit date takes it from the due date, so it must match.
     static func spec(for rule: RepeatRule, due: DueDate?) -> String? {
         guard rule.isWellFormed, !rule.afterCompletion else { return nil }
         if let grammar = grammar(for: rule, due: due) { return grammar }
@@ -53,7 +47,6 @@ enum RemCTLRecurrence {
                 o["daysOfWeekDetailed"] = detailed(nth)
                 o["monthsOfYear"] = [.number(Double(month))]
             } else {
-                // A plain yearly date is taken from the due date.
                 guard let due, let month = rule.month, let day = rule.monthDays.first,
                       due.day.hasSuffix(String(format: "-%02d-%02d", month, day)) else { return nil }
             }
@@ -73,9 +66,6 @@ enum RemCTLRecurrence {
     private static let knownKeys: Set<String> = ["frequency", "interval", "daysOfWeek", "daysOfWeekDetailed",
                                                   "daysOfMonth", "monthsOfYear", "count", "endDate"]
 
-    /// The rule an exported `recurrence` object holds, or nil for anything outside the verified shapes
-    /// (set positions, days of the year, several months, ...). `due` fills in what the object leaves implicit
-    /// (the weekday, day of month, or date of the due day).
     static func rule(from json: JSONValue, due: DueDate?) -> RepeatRule? {
         guard let o = json.object, Set(o.keys).isSubset(of: knownKeys), let fs = o["frequency"]?.string,
               let freq = RepeatRule.Frequency(rawValue: fs) else { return nil }

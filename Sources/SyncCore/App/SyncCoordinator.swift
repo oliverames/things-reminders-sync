@@ -2,16 +2,11 @@ import Foundation
 import AppKit
 import Observation
 
-/// The app-facing facade: owns credentials, configuration, the backends, the engine, and the timers.
-/// The UI reads its observable properties and calls its methods; nothing in the UI talks to a backend.
-///
-/// PUBLIC API IS A CONTRACT (docs/SPEC.md). The engine agent fills in the bodies; the UI agent only
-/// consumes the API. Change the signatures only together with both.
 @MainActor
 @Observable
 public final class SyncCoordinator {
     public enum Phase: Equatable, Sendable {
-        case needsSetup          // no Things credentials yet, or RemCTL is not ready
+        case needsSetup
         case idle
         case syncing
         case paused
@@ -23,25 +18,19 @@ public final class SyncCoordinator {
         case signedIn(email: String)
     }
 
-    // Observable state for the UI.
     public private(set) var phase: Phase = .needsSetup
     public private(set) var thingsAccount: ThingsAccount = .signedOut
     public private(set) var remindersAccess: RemindersAccess = .notDetermined
-    /// RemCTL status for the UI: "Ready via RemCTL 2.5.0", or the reason it is unavailable.
     public private(set) var remindersDetail: String = "Not checked yet"
     public private(set) var lastSync: Date?
     public private(set) var log: [SyncLogEntry] = []
     public private(set) var reminderLists: [ReminderList] = []
     public private(set) var thingsProjects: [ThingsTask] = []
-    /// Headings (not trashed) of every Things project, for the heading picker.
     public private(set) var thingsHeadings: [ThingsTask] = []
     public private(set) var thingsAreas: [ThingsArea] = []
     public private(set) var thingsTags: [ThingsTag] = []
-    /// Number of linked item pairs per Reminders list id.
     public private(set) var linkedCounts: [String: Int] = [:]
     public private(set) var config: SyncConfig = SyncConfig()
-    /// Deletions the safety limit is holding, per list. Empty when nothing waits. Not saved: the next full pass
-    /// after a launch finds them again.
     public private(set) var heldDeletions: [HeldDeletions] = []
 
     // MARK: Dependencies (internal so tests and previews can supply fakes)
@@ -50,11 +39,9 @@ public final class SyncCoordinator {
         var stateStore: StateStore
         var credentials: any CredentialStore
         var reminders: any RemindersBackend
-        /// The RemCTL backend when `reminders` is one; settings (path, poll interval, watched lists) are pushed to it.
         var remctl: RemCTLReminders?
         var makeThings: @Sendable (_ email: String, _ password: String) -> any ThingsBackend
         var verifyThings: @Sendable (_ email: String, _ password: String) async throws -> String
-        /// Tests turn the timers, the Reminders stream, and the wake observer off.
         var runsObservers = true
 
         static func live() -> Dependencies {
@@ -66,11 +53,9 @@ public final class SyncCoordinator {
         }
     }
 
-    /// Work waiting for the serialized pass loop. Triggers arriving while a pass runs merge into one.
     private struct PendingWork {
         var full = false
         var force = false
-        /// Lists whose held deletions the user confirmed (Apply Deletions).
         var forceLists: Set<String> = []
         var pollThings = false
         var remindersChanged = false
@@ -92,10 +77,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private var observerTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var userPaused = false
-    /// The latest Things snapshot and reminders, for the teardown previews.
     @ObservationIgnored private var lastSnapshot = ThingsSnapshot()
     @ObservationIgnored private var lastReminders: [ReminderItem] = []
-    /// Set when the deletion safety limit held deletions back; cleared by a forced (Sync Now) pass.
     @ObservationIgnored private var safetyHold = false
 
     public init() { deps = .live() }
@@ -104,7 +87,6 @@ public final class SyncCoordinator {
 
     // MARK: Public API
 
-    /// Loads saved config and credentials, then starts observers and timers if setup is complete.
     public func start() async {
         config = deps.stateStore.loadConfig()
         links = deps.stateStore.loadLinks()
@@ -123,7 +105,6 @@ public final class SyncCoordinator {
         await request(PendingWork(full: true))
     }
 
-    /// Verifies Things Cloud credentials, stores them in the Keychain, and loads the Things database.
     public func signIn(email: String, password: String) async throws {
         let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
         _ = try await deps.verifyThings(email, password)
@@ -137,7 +118,6 @@ public final class SyncCoordinator {
         await request(PendingWork(full: true))
     }
 
-    /// Forgets the Things credentials and stops syncing. Links are kept so re-signing in resumes cleanly.
     public func signOut() {
         if case .signedIn(let email) = thingsAccount { try? deps.credentials.delete(email: email) }
         thingsBackend = nil
@@ -147,7 +127,6 @@ public final class SyncCoordinator {
         refreshPhase()
     }
 
-    /// Re-checks RemCTL (there is nothing to prompt for) and resumes syncing when it is ready.
     public func requestRemindersAccess() async {
         await applyRemindersConfig()
         if let granted = try? await deps.reminders.requestAccess() { remindersAccess = granted }
@@ -159,7 +138,6 @@ public final class SyncCoordinator {
         await request(PendingWork(full: true))
     }
 
-    /// Replaces the configuration, persists it, and runs a sync. New mappings are linked on this run.
     public func updateConfig(_ config: SyncConfig) async {
         let pathChanged = config.remctlPath != self.config.remctlPath
         self.config = config
@@ -170,25 +148,21 @@ public final class SyncCoordinator {
         linkedCounts = links.countsByMapping
         persist()
         if pathChanged {
-            await requestRemindersAccess()   // a new RemCTL path may fix (or break) readiness
+            await requestRemindersAccess()
             return
         }
         if !observerTasks.isEmpty { stopObservers(); startObserversIfReady() }
         await request(PendingWork(full: true))
     }
 
-    /// Runs a full two-way reconcile now. After a held deletion batch this also applies the deletions.
     public func syncNow() async {
         await request(PendingWork(full: true, force: safetyHold))
     }
 
-    /// Runs a full pass with the deletion safety limit lifted for one list: the user confirmed that list's held
-    /// deletions. Other lists stay held. Declining needs no call; the deletions simply stay held.
     public func applyHeldDeletions(listId: String) async {
         await request(PendingWork(full: true, forceLists: [listId]))
     }
 
-    /// The held deletions of one list, for its row in the Lists tab.
     public func heldDeletions(forList listId: String) -> HeldDeletions? { heldDeletions.first { $0.mappingId == listId } }
 
     public func pause() {
@@ -204,7 +178,6 @@ public final class SyncCoordinator {
         Task { await request(PendingWork(full: true)) }
     }
 
-    /// Reloads Reminders lists and Things projects/areas/tags for the pickers.
     public func reloadCatalog() async {
         if remindersAccess == .granted, let lists = try? await deps.reminders.lists() { reminderLists = lists }
         if let things = thingsBackend, let result = try? await things.refresh() { applyCatalog(result.snapshot) }
@@ -212,22 +185,15 @@ public final class SyncCoordinator {
 
     // MARK: Teardown (docs/SPEC.md, "Ownership ledger")
 
-    /// What stopping syncing `listId` would remove, from the data of the last pass. Counts only the app's own copies
-    /// and the containers and sections it created; originals are listed as kept. An estimate: the real run re-reads both sides.
     public func teardownPreview(listId: String) -> TeardownPreview {
         Teardown.preview(listId: listId, config: config, store: links, snapshot: lastSnapshot, reminders: lastReminders,
                          groceryLists: Set(reminderLists.filter(\.isGroceries).map(\.id)))
     }
 
-    /// Stops syncing a list. Always disables the mapping and drops its links (both sides keep everything).
-    /// With `removeCopies` the app's own copies are removed first (Things to-dos to the Trash, reminders to Recently
-    /// Deleted; items that existed on both sides stay), then the app-created containers and sections left empty.
-    /// `removeMapping` also removes the mapping from the configuration. Runs between sync passes, never during one,
-    /// and is not held back by the deletion safety limit: the user confirmed it.
     public func stopSyncing(listId: String, removeCopies: Bool, removeMapping: Bool) async {
         guard let things = thingsBackend, remindersAccess == .granted else { return }
         await exclusive {
-            await deps.remctl?.setSectionLists(config.sectionListIds + [listId])   // the list's sections must be readable to find empty ones
+            await deps.remctl?.setSectionLists(config.sectionListIds + [listId])
             do {
                 let engine = SyncEngine(things: things, reminders: deps.reminders)
                 let report = try await engine.teardown(config: config, links: links, listId: listId,
@@ -242,14 +208,12 @@ public final class SyncCoordinator {
         await request(PendingWork(full: true))
     }
 
-    /// Copies the app made because "include completed on first link" was on (see `removeCompletedCopies`).
     public func completedCopiesPreview() -> CompletedCopiesPreview {
         let c = Teardown.copies(of: Teardown.completedCopyLinks(links, config: config), snapshot: lastSnapshot, reminders: lastReminders,
                                 onlyCompleted: true)
         return CompletedCopiesPreview(thingsTodosToTrash: c.things.count, remindersToDelete: c.reminders.count)
     }
 
-    /// Removes the completed copies (Things to-dos to the Trash, reminders to Recently Deleted); originals stay.
     public func removeCompletedCopies() async {
         guard let things = thingsBackend, remindersAccess == .granted else { return }
         await exclusive {
@@ -271,7 +235,6 @@ public final class SyncCoordinator {
     }
 
     private func applyTeardown(_ report: TeardownReport, listId: String, removeMapping: Bool) {
-        // Keep settings the user changed meanwhile; take only what this teardown did to the list's mapping.
         if let i = config.mappings.firstIndex(where: { $0.id == listId }) {
             if removeMapping && report.completed { config.mappings.remove(at: i) }
             else {
@@ -289,7 +252,6 @@ public final class SyncCoordinator {
 
     // MARK: State
 
-    /// Pushes the RemCTL path, poll interval, and the enabled lists to the backend.
     private func applyRemindersConfig() async {
         guard let remctl = deps.remctl else { return }
         await remctl.apply(config)
@@ -331,7 +293,6 @@ public final class SyncCoordinator {
         guard deps.runsObservers, canSync, observerTasks.isEmpty else { return }
         let reminders = deps.reminders
 
-        // Things: poll the history head; a targeted sync follows only when something changed.
         observerTasks.append(Task { [weak self] in
             while !Task.isCancelled {
                 let seconds = max(5, self?.config.pollSeconds ?? 15)
@@ -340,7 +301,6 @@ public final class SyncCoordinator {
                 await self?.request(PendingWork(pollThings: true))
             }
         })
-        // Reminders: RemCTL export poll.
         let stream = reminders.changes()
         observerTasks.append(Task { [weak self] in
             for await _ in stream {
@@ -348,7 +308,6 @@ public final class SyncCoordinator {
                 await self?.request(PendingWork(remindersChanged: true))
             }
         })
-        // Full reconcile on an interval.
         observerTasks.append(Task { [weak self] in
             while !Task.isCancelled {
                 let minutes = max(1, self?.config.reconcileMinutes ?? 10)
@@ -361,7 +320,7 @@ public final class SyncCoordinator {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(3))   // let the network come back
+                    try? await Task.sleep(for: .seconds(3))
                     await self?.request(PendingWork(full: true))
                 }
             }
@@ -377,13 +336,12 @@ public final class SyncCoordinator {
 
     // MARK: Serialized passes
 
-    /// Queues work and runs it. Never two passes at once; triggers that arrive meanwhile coalesce and
-    /// their callers wait for the same drain loop.
+    /// Never two passes at once; triggers that arrive meanwhile coalesce.
     private func request(_ work: PendingWork) async {
         guard canSync else { return }
         pending.merge(work)
         while running { await withCheckedContinuation { waiters.append($0) } }
-        guard !pending.isEmpty, canSync else { return }   // another caller already ran this work
+        guard !pending.isEmpty, canSync else { return }
         running = true
         while !pending.isEmpty, canSync {
             let next = pending
@@ -393,8 +351,6 @@ public final class SyncCoordinator {
         finishRunning()
     }
 
-    /// Runs `body` alone: after the running pass has finished and before the next one starts. Passes requested
-    /// meanwhile wait, then run.
     private func exclusive(_ body: () async -> Void) async {
         while running { await withCheckedContinuation { waiters.append($0) } }
         running = true
@@ -437,8 +393,6 @@ public final class SyncCoordinator {
         }
     }
 
-    /// Copies target ids the engine created into the live config, but only where the user has not
-    /// since changed that mapping's target. Everything else in `current` wins.
     static func mergeEngineConfig(current: SyncConfig, startedWith: SyncConfig, engine: SyncConfig) -> SyncConfig {
         var merged = current
         for created in engine.mappings {
@@ -454,7 +408,6 @@ public final class SyncCoordinator {
         return merged
     }
 
-    /// Drops links (and first-link markers) for mappings removed from the live config mid-pass.
     static func pruneLinks(_ store: LinkStore, to config: SyncConfig) -> LinkStore {
         let ids = Set(config.mappings.map(\.id))
         var pruned = store
@@ -464,8 +417,6 @@ public final class SyncCoordinator {
     }
 
     private func apply(_ report: SyncReport, startedWith: SyncConfig, forced: Bool, forcedLists: Set<String>, fullPass: Bool) {
-        // The user may have edited settings while the pass ran; keep those edits and take only what
-        // the engine adds (ids of targets it created). updateConfig already queued the next pass.
         let configChanged = config != startedWith
         config = Self.mergeEngineConfig(current: config, startedWith: startedWith, engine: report.config)
         links = Self.pruneLinks(report.links, to: config)

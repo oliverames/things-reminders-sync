@@ -5,7 +5,6 @@
 # Signing: SIGN_IDENTITY (a "Developer ID Application: ..." identity in your keychain).
 # Notarization: an App Store Connect API key for the same team, given as NOTARY_KEY_FILE (.p8 path),
 # NOTARY_KEY_ID and NOTARY_ISSUER_ID; without them, the KEYCHAIN_PROFILE notarytool profile.
-# Run from a clean, committed tree; the tag should name the commit this builds.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

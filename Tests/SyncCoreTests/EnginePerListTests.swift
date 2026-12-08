@@ -2,13 +2,10 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// Per-list preferences (docs/SPEC.md "Per-list preferences"): direction, paused, and the per-list overrides.
-
 private func mapping(_ list: String = "L1", _ project: String? = "P1", direction: SyncDirection = .twoWay, paused: Bool = false) -> ListMapping {
     ListMapping(id: list, listTitle: list, mode: .project, targetId: project, targetTitle: "Proj", direction: direction, paused: paused)
 }
 
-/// Two lists on two projects, both with the given direction. Tags for the flag and tag tests exist in Things.
 private func world(_ direction: SyncDirection = .twoWay) async -> World {
     let w = World(lists: ["L1", "L2"], mappings: [mapping("L1", "P1", direction: direction), mapping("L2", "P2", direction: direction)])
     await w.things.add(projectTask("P1"))
@@ -37,7 +34,6 @@ struct PerListConfigTests {
         let m = try #require(config.mappings.first)
         #expect(m.direction == .twoWay && !m.paused && m.propagateDeletes == nil && m.undatedArriveAs == .anytime)
         #expect(m.alwaysTag == nil && m.includeCompletedOnFirstLink == nil && m.syncChecklists == nil)
-        // The native field mappings: each default is the behavior before the key existed.
         #expect(m.dueMapsTo == .when && m.eveningFromHour == nil && m.canceledBecomes == .completed && m.syncSomeday)
         #expect(config.priorityTag == nil && !config.createMissingTags)
         #expect(config == SyncConfig(mappings: [m]), "the same config as before the keys existed")
@@ -105,7 +101,6 @@ struct DirectionTests {
         let tid = w.links.links[0].thingsId
         await w.things.clearRecords()
 
-        // An edit in Things (the receiver): nothing is written to either side, on this pass or the next.
         await w.things.edit(tid) { $0.title = "Pay the rent"; $0.startDate = "2026-12-05" }
         for _ in 0..<2 {
             #expect(try await w.sync().changeCount == 0)
@@ -115,13 +110,11 @@ struct DirectionTests {
         #expect(await w.reminders.item("r1")?.title == "Pay rent")
         #expect(await w.things.task(tid)?.title == "Pay the rent")
 
-        // The source changes another field: only that field is copied, the ignored edits stay.
         await w.reminders.edit("r1") { $0.notes = "By transfer" }
         try await w.sync()
         var t = try #require(await w.things.task(tid))
         #expect(t.notes == "By transfer" && t.title == "Pay the rent" && t.startDate == "2026-12-05")
 
-        // The source changes the edited fields: its values are applied again.
         await w.reminders.edit("r1") { $0.title = "Pay rent now"; $0.due = DueDate(day: "2026-12-02") }
         try await w.sync()
         t = try #require(await w.things.task(tid))
@@ -159,16 +152,13 @@ struct DirectionTests {
         try await w.sync()
         let a = try #require(w.links.links.first { $0.reminderId == "r1" }).thingsId
         let b = try #require(w.links.links.first { $0.reminderId == "r2" }).thingsId
-        // Completed on the receiver: ignored.
         await w.things.edit(a) { $0.status = .completed; $0.stopDate = Date() }
-        // Completed on the source: copied.
         await w.reminders.edit("r2") { $0.completed = true; $0.completionDate = Date() }
         try await w.sync()
         #expect(await w.reminders.item("r1")?.completed == false)
         #expect(await reminderWrites(w) == 0)
         #expect(await w.things.task(b)?.status == .completed)
         #expect(try await w.sync().changeCount == 0)
-        // The source reopening what both now hold open or done still flows.
         await w.reminders.edit("r2") { $0.completed = false; $0.completionDate = nil }
         try await w.sync()
         #expect(await w.things.task(b)?.status == .open)
@@ -181,8 +171,8 @@ struct DirectionTests {
         try await w.sync()
         let a = try #require(w.links.links.first { $0.reminderId == "r1" }).thingsId
         let b = try #require(w.links.links.first { $0.reminderId == "r2" }).thingsId
-        await w.things.edit(a) { $0.trashed = true }      // deleted on the receiver
-        await w.reminders.remove("r2")                    // deleted on the source
+        await w.things.edit(a) { $0.trashed = true }
+        await w.reminders.remove("r2")
         let r = try await w.sync()
         #expect(r.deletedInReminders == 0 && r.deletedInThings == 1 && r.unlinked == 1)
         #expect(await w.reminders.item("r1") != nil, "the reminder is kept")
@@ -221,7 +211,6 @@ struct DirectionTests {
         #expect(t.notes == "n" && Set(t.tagIds) == ["G1", "G2"] && t.checklist.map(\.title) == ["A"])
         await w.things.clearRecords()
 
-        // Edits in Things: notes, a tag and the flag removed, an item completed, an item added.
         await w.things.edit(tid) {
             $0.notes = "changed in Things"; $0.tagIds = []
             $0.checklist[0].completed = true
@@ -235,7 +224,6 @@ struct DirectionTests {
         let kept = try #require(await w.reminders.item("r1"))
         #expect(kept.notes == "n" && kept.tags == ["Home"] && kept.flagged && kept.subtasks.map(\.title) == ["A"] && !kept.subtasks[0].completed)
 
-        // Edits in Reminders reach Things; what Things changed elsewhere is not put back.
         await w.reminders.edit("r1") {
             $0.notes = "n2"; $0.tags = ["Home", "Work"]
             $0.subtasks.append(ReminderSubtask(id: "s2", title: "B"))
@@ -299,7 +287,7 @@ struct DirectionTests {
         try await w.sync()
         let tid = w.links.links[0].thingsId
         await w.things.clearRecords()
-        await w.things.edit(tid) { $0.projectId = "P2" }          // moved in Things, the receiver
+        await w.things.edit(tid) { $0.projectId = "P2" }
         #expect(try await w.sync().changeCount == 0)
         #expect(await w.reminders.item("r1")?.listId == "L1")
         #expect(await reminderWrites(w) == 0)
@@ -307,7 +295,7 @@ struct DirectionTests {
         #expect(w.links.links[0].mappingId == "L1" && w.links.parkedLinks.isEmpty)
 
         await w.things.edit(tid) { $0.projectId = "P1" }
-        await w.reminders.edit("r1") { $0.listId = "L2" }         // moved in Reminders, the source
+        await w.reminders.edit("r1") { $0.listId = "L2" }
         try await w.sync()
         #expect(await w.things.task(tid)?.projectId == "P2")
         #expect(w.links.links[0].mappingId == "L2")
@@ -327,14 +315,12 @@ struct DirectionTests {
             await w.things.clearRecords(); await w.reminders.clearPatches()
             return w
         }
-        // One way from Reminders: an occurrence completed in Things does not advance the reminder.
         var a = try await repeatingWorld(.remindersToThings)
         await a.things.edit("OCC") { $0.status = .completed; $0.stopDate = Date() }
         #expect(try await a.sync().changeCount == 0)
         #expect(await reminderWrites(a) == 0)
         #expect(await a.reminders.item("r1")?.due == DueDate(day: "2026-11-16"))
 
-        // One way from Things: a reminder that loses its repeat does not stop the template, and a new rule in Things is written.
         var b = try await repeatingWorld(.thingsToReminders)
         await b.reminders.edit("r1") { $0.isRepeating = false; $0.recurrence = nil }
         #expect(try await b.sync().changeCount == 0)
@@ -349,7 +335,6 @@ struct DirectionTests {
     }
 
     @Test func retargetingMovesToDosOnlyWhereTheAppMayWriteThings() async throws {
-        // One way from Reminders: Things is the receiver, so linked to-dos move to the new project as before.
         var a = await world(.remindersToThings)
         await a.reminders.add(reminder("r1", "L1", "A"))
         try await a.sync()
@@ -361,7 +346,6 @@ struct DirectionTests {
         #expect(await a.things.task(tid)?.projectId == "P3")
         #expect(await reminderWrites(a) == 0)
 
-        // One way from Things: nothing in Things is moved; the pairs left in the old project are parked.
         var b = await world(.thingsToReminders)
         await b.things.add(todo("t1", "A", project: "P1"))
         try await b.sync()
@@ -447,12 +431,11 @@ struct PausedTests {
         let c = try #require(w.links.links.first { $0.thingsId == "t3" }).reminderId
         w.config.mappings[0].paused = true
         try await w.sync()
-        await w.reminders.remove("r2")                          // deleted while paused
-        await w.things.edit("t3") { $0.trashed = true }         // deleted while paused
-        await w.reminders.edit("r1") { $0.title = "A edited" }  // edited while paused
+        await w.reminders.remove("r2")
+        await w.things.edit("t3") { $0.trashed = true }
+        await w.reminders.edit("r1") { $0.title = "A edited" }
 
         w.config.mappings[0].paused = false
-        // A targeted pass comes first: it still deletes nothing.
         let first = try await w.sync(.targeted(thingsIds: [], remindersChanged: true))
         #expect(first.deletedInThings == 0 && first.deletedInReminders == 0)
         let r = try await w.sync()
@@ -463,19 +446,16 @@ struct PausedTests {
         #expect(w.links.links.map(\.reminderId) == ["r1"] && w.links.pausedMappings.isEmpty)
         #expect(try await w.sync().changeCount == 0, "the survivors are not copied again")
 
-        // From here on a deletion is a deletion again.
         await w.reminders.remove("r1")
         #expect(try await w.sync().deletedInThings == 1)
     }
 
     @Test func aPausedListGetsNoTargetAndNoCleanup() async throws {
-        // No target is created for a paused "New…" list.
         var fresh = World(mappings: [ListMapping(id: "L1", listTitle: "L1", targetTitle: "New project", paused: true)])
         try await fresh.sync()
         #expect(await fresh.things.projectsCreated == 0)
         #expect(fresh.config.mappings[0].targetId == nil)
 
-        // An app-created heading that empties while its list is paused is left alone until the list resumes.
         var w = await world()
         await w.reminders.add(reminder("r1", "L1", "A", section: "Errands"))
         try await w.sync()
@@ -629,7 +609,6 @@ struct PerListOverrideTests {
         #expect(await w.reminders.item("r1")?.due == nil)
         #expect(await w.things.task(tid)?.startDate == today)
 
-        // Moving the to-do to another day is a date like any other, and so is a due date set in Reminders.
         await w.things.edit(tid) { $0.startDate = "2026-12-24" }
         try await w.sync()
         #expect(await w.reminders.item("r1")?.due == DueDate(day: "2026-12-24"))
@@ -662,7 +641,7 @@ struct PerListOverrideTests {
 
     @Test func alwaysTagIsAddedOnCreateAndAtLinkTimeAndNeverSynced() async throws {
         var w = await world()
-        w.config.mappings[0].alwaysTag = "synced"                         // the tag is titled "Synced"
+        w.config.mappings[0].alwaysTag = "synced"
         await w.reminders.add(reminder("r1", "L1", "From Reminders"))
         await w.things.add(todo("t2", "From Things", project: "P1"))
         await w.reminders.add(reminder("r3", "L1", "On both sides"))
@@ -679,9 +658,8 @@ struct PerListOverrideTests {
         #expect(w.links.links.allSatisfy { !($0.fingerprint.tags ?? []).contains("Synced") })
         #expect(try await w.sync().changeCount == 0)
 
-        // Removed by hand in Things: the app does not put it back, and it never removes it itself.
         await w.things.edit("t2") { $0.tagIds = [] }
-        await w.reminders.edit("r3") { $0.tags = [] }                     // the Home tag is removed in Reminders
+        await w.reminders.edit("r3") { $0.tags = [] }
         await w.things.clearRecords()
         try await w.sync()
         #expect(await w.things.task("t2")?.tagIds == [])
@@ -743,7 +721,6 @@ struct StopChecklistTests {
     @Test func aReminderThatStopsRepeatingKeepsItsChecklistOnTheNewToDo() async throws {
         var w = try await pair()
         let rid = w.links.links[0].reminderId
-        // The repeat is removed and a subtask is completed in the same pass.
         await w.reminders.edit(rid) { $0.isRepeating = false; $0.recurrence = nil; $0.subtasks[0].completed = true }
         let r = try await w.sync()
         #expect(r.failures == 0)
@@ -762,7 +739,6 @@ struct StopChecklistTests {
         var w = try await pair()
         let rid = w.links.links[0].reminderId
         await w.things.stopInThings("TPL", newId: "N1")
-        // A subtask removed in Reminders meanwhile is removed from the new to-do, because the agreed items still hold.
         let gone = try #require(await w.reminders.item(rid)?.subtasks.first { $0.title == "B" }?.id)
         await w.reminders.edit(rid) { r in r.subtasks.removeAll { $0.id == gone } }
         try await w.sync()

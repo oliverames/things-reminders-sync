@@ -16,7 +16,6 @@ private func rr(fu: Int, fa: Int = 1, of: [JSONValue], tp: Int = 0, ia: Double =
 private func dy(_ n: Int) -> JSONValue { ["dy": .number(Double(n))] }
 private func wd(_ n: Int) -> JSONValue { ["wd": .number(Double(n))] }
 
-/// (name, Things rr, expected rule)
 private let thingsSamples: [(String, JSONValue, RepeatRule)] = [
     ("every day", rr(fu: 16, of: [dy(0)]), RepeatRule(frequency: .daily)),
     ("every 3 days", rr(fu: 16, fa: 3, of: [dy(0)]), RepeatRule(frequency: .daily, interval: 3)),
@@ -62,8 +61,8 @@ struct ThingsRepeatTests {
     }
 
     @Test func unrepresentableRulesBuildNothing() {
-        #expect(ThingsRepeat.rr(for: RepeatRule(frequency: .yearly, monthDays: [1]), start: "2026-11-09") == nil)             // no month
-        #expect(ThingsRepeat.rr(for: RepeatRule(frequency: .weekly), start: "2026-11-09") == nil)                              // no weekday
+        #expect(ThingsRepeat.rr(for: RepeatRule(frequency: .yearly, monthDays: [1]), start: "2026-11-09") == nil)
+        #expect(ThingsRepeat.rr(for: RepeatRule(frequency: .weekly), start: "2026-11-09") == nil)
         #expect(ThingsRepeat.rr(for: RepeatRule(frequency: .daily, interval: 1000), start: "2026-11-09") == nil)               // fa > 999
         #expect(ThingsRepeat.rr(for: RepeatRule(frequency: .monthly, monthDays: [1], nthWeekdays: [.init(ordinal: 1, weekday: 1)]), start: "2026-11-09") == nil)
         #expect(ThingsRepeat.rr(for: RepeatRule(frequency: .daily), start: "not-a-day") == nil)
@@ -149,7 +148,6 @@ struct ThingsRepeatTests {
             ("yearly wdo 6", m(yearly) { $0["of"] = [["wdo": 6, "mo": 10, "wd": 1]] }),
         ]
         for (name, wire) in bad { #expect(!ThingsRepeat.problems(in: wire).isEmpty, "\(name) should be rejected") }
-        // Rejected shapes never decode into a rule either.
         for (name, wire) in bad { #expect(ThingsRepeat.rule(from: wire) == nil, "\(name) should not decode") }
     }
 
@@ -171,7 +169,6 @@ struct ThingsRepeatTests {
 
 // MARK: - RemCTL
 
-/// (RemCTL --recurrence, export object, rule, due) from docs/RECURRENCE.md.
 private let remctlSamples: [(String, JSONValue, RepeatRule)] = [
     ("daily", ["frequency": "daily", "interval": 1], RepeatRule(frequency: .daily)),
     ("daily x3", ["frequency": "daily", "interval": 3], RepeatRule(frequency: .daily, interval: 3)),
@@ -215,7 +212,6 @@ struct RemCTLRecurrenceTests {
             #expect(RemCTLRecurrence.grammar(for: rule, due: due) == nil)
             let spec = try #require(RemCTLRecurrence.spec(for: rule, due: due))
             #expect(spec.hasPrefix("{"))
-            // The object is exactly the export shape, so it decodes back to the same rule.
             let back = try #require(RemCTLRecurrence.rule(from: try JSONValue.parse(Data(spec.utf8)), due: due))
             #expect(back == rule)
         }
@@ -223,7 +219,6 @@ struct RemCTLRecurrenceTests {
         #expect(try RemCTLRecurrence.spec(for: lastDay, due: due) == #"{"daysOfMonth":[-1],"frequency":"monthly","interval":1}"#)
     }
 
-    /// Verified live (RemCTL 2.5.0): these exports are what RemCTL returned for the object form.
     @Test func liveVerifiedExports() throws {
         let until = try #require(RemCTLRecurrence.rule(from: ["frequency": "daily", "interval": 1, "endDate": "2026-12-31T00:00:00"], due: due))
         #expect(until.end == .until("2026-12-31"))
@@ -239,7 +234,6 @@ struct RemCTLRecurrenceTests {
 
     @Test func whatRemCTLCannotWriteReturnsNil() {
         #expect(RemCTLRecurrence.spec(for: RepeatRule(frequency: .daily, interval: 4, afterCompletion: true), due: due) == nil)
-        // A yearly date must be the due date's: RemCTL takes it from there.
         #expect(RemCTLRecurrence.spec(for: RepeatRule(frequency: .yearly, monthDays: [20], month: 11), due: due) == nil)
         #expect(RemCTLRecurrence.spec(for: RepeatRule(frequency: .yearly, monthDays: [10], month: 11), due: nil) == nil)
     }
@@ -255,7 +249,7 @@ struct RemCTLRecurrenceTests {
             ["frequency": "daily", "interval": 1, "count": 3, "endDate": "2026-12-31T00:00:00"],
         ]
         for json in bad { #expect(RemCTLRecurrence.rule(from: json, due: due) == nil) }
-        #expect(RemCTLRecurrence.rule(from: ["frequency": "weekly", "interval": 1], due: nil) == nil)   // needs the due day
+        #expect(RemCTLRecurrence.rule(from: ["frequency": "weekly", "interval": 1], due: nil) == nil)
     }
 
     @Test func weekdayAndDayOfMonthNumberingDiffer() throws {

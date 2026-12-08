@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import SyncCore
 
-// Field fidelity, part 2: flagged, tags and subtasks (docs/SPEC.md "Field fidelity").
-
 private let early = Date(timeIntervalSince1970: 1_000)
 private let late = Date(timeIntervalSince1970: 9_000_000_000)
 
@@ -36,7 +34,6 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
         await w.reminders.edit(rid) { $0.flagged = false; $0.lastModified = late }
         try await w.sync()
         #expect(await w.things.task(tid)?.tagIds == [])
-        // Things side.
         await w.things.edit(tid) { $0.tagIds = ["G1"]; $0.modificationDate = late }
         try await w.sync()
         #expect(await w.reminders.item(rid)?.flagged == true)
@@ -54,7 +51,7 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
         let report = try await w.sync()
         #expect(await w.things.task(tid)?.tagIds == [])
         #expect(report.updatedInThings == 0)
-        #expect(await w.things.tags.count == 3)   // never creates the tag
+        #expect(await w.things.tags.count == 3)
         #expect(report.log.filter { $0.message.contains("Flags are not synced") }.count == 1)
         #expect(await w.reminders.item(rid)?.flagged == true)
     }
@@ -113,10 +110,9 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
         await w.reminders.edit(rid) { $0.tags = ["Home", "Nowhere"]; $0.lastModified = late }
         try await w.sync()
         #expect(await w.things.task(tid)?.tagIds == ["G2"])
-        #expect(await w.things.tags.count == 3)   // "Nowhere" was not created
+        #expect(await w.things.tags.count == 3)
         #expect(await w.reminders.item(rid)?.tags == ["Home", "Nowhere"])
         #expect(try await w.sync().changeCount == 0)
-        // Things gains Work: Reminders gets it and keeps the tag Things does not know.
         await w.things.edit(tid) { $0.tagIds += ["G3"]; $0.modificationDate = late }
         try await w.sync()
         #expect(Set(await w.reminders.item(rid)?.tags ?? []) == ["Home", "Nowhere", "Work"])
@@ -129,12 +125,10 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
         await w.reminders.edit(rid) { $0.tags = ["Home", "Work", "Nowhere"]; $0.lastModified = late }
         try await w.sync()
         #expect(try await w.sync().changeCount == 0)
-        // Reminders drops Work: Things drops it too.
         await w.reminders.edit(rid) { $0.tags = ["Home", "Nowhere"]; $0.lastModified = late }
         try await w.sync()
         #expect(await w.things.task(tid)?.tagIds == ["G2"])
         #expect(try await w.sync().changeCount == 0)
-        // Things drops Home: Reminders drops it and still keeps Nowhere.
         await w.things.edit(tid) { $0.tagIds = []; $0.modificationDate = late }
         try await w.sync()
         #expect(await w.reminders.item(rid)?.tags == ["Nowhere"])
@@ -170,9 +164,8 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
         try await w.sync()
         let rid = w.links.links[0].reminderId
         let item = try #require(await w.reminders.item(rid))
-        #expect(item.tags == ["Home"])   // neither "Mapped" nor "Important" becomes a Reminders tag
-        #expect(item.flagged)            // the flagged tag maps to the flag instead
-        // A Reminders tag with the mapping tag's title is not pushed to Things either.
+        #expect(item.tags == ["Home"])
+        #expect(item.flagged)
         await w.reminders.edit(rid) { $0.tags = ["Home", "Mapped"]; $0.lastModified = late }
         try await w.sync()
         #expect(Set(await w.things.task("t1")?.tagIds ?? []) == ["G9", "G1", "G2"])
@@ -190,8 +183,6 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
     }
 }
 
-// Reminders tags are hashtags and hold no whitespace: the Things tag "TRS Assign" is "#TRSAssign" there. Both sides
-// are matched by `TagEnvironment.key` (no leading "#", no whitespace, no case).
 @Suite struct TagWhitespaceTests {
     private func warnings(_ r: SyncReport) -> [String] { r.log.filter { $0.level == .warning || $0.level == .error }.map(\.message) }
     private func tagWrites(_ w: World) async -> [[String]] { await w.reminders.patches.compactMap(\.patch.tags) }
@@ -204,7 +195,6 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
         #expect(RemCTLReminders.tagKeys(["TRS Assign"]) == RemCTLReminders.tagKeys(["TRSAssign"]))
     }
 
-    // The live scenario of 2026-11-10: a to-do tagged "TRS Assign" with `createMissingTags` on.
     @Test func aThingsTagWithASpaceSyncsOnceAndNeverMakesASecondTag() async throws {
         var w = await world(tags: [("G1", "Important"), ("G2", "TRS Assign")])
         w.config.createMissingTags = true
@@ -236,7 +226,6 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
         #expect(await tagWrites(w).isEmpty)
         #expect(warnings(report).isEmpty)
         #expect(try await w.sync().changeCount == 0)
-        // A new reminder with the tag gets a to-do with the same Things tag.
         var r = reminder("r9", "L1", "New"); r.tags = ["TRSAssign"]
         await w.reminders.add(r)
         try await w.sync()
@@ -248,15 +237,12 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
     @Test func aReminderThatAlreadyCarriesTheTagIsNotWritten() async throws {
         var w = await world(tags: [("G1", "Important"), ("G2", "TRS Assign"), ("G3", "Work")])
         let (tid, rid) = try await pair(&w, tags: ["G2"])
-        // A fingerprint saved by the old code names the tag as Reminders spelled it.
         w.links.links[0].fingerprint.tags = ["TRSAssign"]
         #expect(try await w.sync().changeCount == 0)
         #expect(await tagWrites(w).count == 1)
-        // Things gains Work: the one write keeps the tag the reminder has and adds the new one.
         await w.things.edit(tid) { $0.tagIds += ["G3"]; $0.modificationDate = late }
         try await w.sync()
         #expect(await tagWrites(w).last == ["TRSAssign", "Work"])
-        // Things drops "TRS Assign": the reminder loses "TRSAssign".
         await w.things.edit(tid) { $0.tagIds = ["G3"]; $0.modificationDate = late }
         try await w.sync()
         #expect(await w.reminders.item(rid)?.tags == ["Work"])
@@ -279,14 +265,12 @@ private func pair(_ w: inout World, notes: String = "", tags: [String] = [], che
     }
 
     @Test func aReminderTagMeansTheExactTitleOtherwiseTheFirstByTitle() async throws {
-        // An exact title wins, although "Home Office" sorts first.
         var w = await world(tags: [("G1", "Important"), ("G2", "HomeOffice"), ("G3", "Home Office")])
         var (tid, rid) = try await pair(&w)
         await w.reminders.edit(rid) { $0.tags = ["HomeOffice"]; $0.lastModified = late }
         try await w.sync()
         #expect(await w.things.task(tid)?.tagIds == ["G2"])
         #expect(try await w.sync().changeCount == 0)
-        // No exact title: the first by title ("Home Office" before "home office"), not the oldest id.
         w = await world(tags: [("G1", "Important"), ("G2", "home office"), ("G3", "Home Office")])
         (tid, rid) = try await pair(&w)
         await w.reminders.edit(rid) { $0.tags = ["HomeOffice"]; $0.lastModified = late }
@@ -319,11 +303,9 @@ private func item(_ id: String, _ title: String, done: Bool = false, ix: Double 
         var w = await world()
         let (tid, rid) = try await pair(&w, checklist: [item("c1", "Alpha"), item("c2", "Beta", done: true)])
         #expect(await w.reminders.item(rid)?.subtasks.map(\.title) == ["Alpha", "Beta"])
-        // The completed one is completed in Reminders on the next pass (a subtask is created open).
         try await w.sync()
         #expect(await w.reminders.item(rid)?.subtasks.map(\.completed) == [false, true])
         #expect(try await w.sync().changeCount == 0)
-        // Things completes and deletes.
         await w.things.edit(tid) { $0.checklist = [item("c1", "Alpha", done: true)]; $0.modificationDate = late }
         try await w.sync()
         #expect(await w.reminders.item(rid)?.subtasks == [ReminderSubtask(id: "S1", title: "Alpha", completed: true)])
@@ -349,7 +331,6 @@ private func item(_ id: String, _ title: String, done: Bool = false, ix: Double 
         let items = try #require(await w.things.task(tid)?.checklist)
         #expect(items.map(\.title) == ["Mine", "Done"] && items.map(\.completed) == [false, true])
         #expect(try await w.sync().changeCount == 0)
-        // Completion and deletion in Reminders.
         await w.reminders.edit(rid) { $0.subtasks = [ReminderSubtask(id: "S9", title: "Mine", completed: true)]; $0.lastModified = late }
         try await w.sync()
         #expect(await w.things.task(tid)?.checklist.map(\.title) == ["Mine"])
@@ -362,8 +343,7 @@ private func item(_ id: String, _ title: String, done: Bool = false, ix: Double 
         await w.reminders.setIgnores(subtasks: true)
         let (tid, rid) = try await pair(&w, checklist: [item("c1", "Alpha")])
         #expect(await w.reminders.item(rid)?.subtasks == [])
-        #expect(w.links.links[0].fingerprint.checklist == [])   // not recorded as agreed
-        // Several passes later the Things item is still there; once RemCTL takes the write everything converges.
+        #expect(w.links.links[0].fingerprint.checklist == [])
         try await w.sync(); try await w.sync()
         #expect(await w.things.task(tid)?.checklist.map(\.title) == ["Alpha"])
         await w.reminders.setIgnores()
@@ -388,14 +368,13 @@ private func item(_ id: String, _ title: String, done: Bool = false, ix: Double 
 
 @Suite struct ChecklistGateTests {
     @Test func nothingIsWrittenToThingsChecklistsByDefault() async throws {
-        var w = await world()   // syncChecklists is off
+        var w = await world()
         #expect(w.config.syncChecklists == false)
         var r = reminder("r1", "L1", "From reminders"); r.subtasks = [ReminderSubtask(id: "S7", title: "One")]
         await w.reminders.add(r)
         try await w.sync()
         let created = await w.things.created
         #expect(created.count == 1 && created[0].checklist.isEmpty)
-        // A subtask added, completed and removed in Reminders later still produces no Things checklist write.
         let rid = w.links.links[0].reminderId
         await w.reminders.edit(rid) { $0.subtasks = [ReminderSubtask(id: "S7", title: "One", completed: true), ReminderSubtask(id: "S8", title: "Two")]; $0.lastModified = late }
         try await w.sync()
@@ -414,7 +393,6 @@ private func item(_ id: String, _ title: String, done: Bool = false, ix: Double 
         let full = Fingerprint(title: "a", notes: "n", due: nil, completed: false, completionDay: nil, remindersNotes: "m", url: "https://x.example/",
                                flagged: true, tags: ["T"], checklist: [.init(title: "c", done: true)])
         #expect(try JSONDecoder().decode(Fingerprint.self, from: JSONEncoder().encode(full)) == full)
-        // Things and Reminders values saved before this change decode too.
         let item = try JSONDecoder().decode(ReminderItem.self, from: Data(#"{"id":"1","listId":"L","title":"t","notes":"","completed":false,"isRepeating":false}"#.utf8))
         #expect(item.priority == ReminderPriority.none)
     }

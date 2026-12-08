@@ -1,24 +1,19 @@
 import Foundation
 
-/// In-memory Things database built from history change maps.
 struct ThingsDatabase: Sendable {
     struct Row: Sendable {
         var task: ThingsTask
         var hasRule = false
         var hasTemplates = false
-        /// The raw `rr` of a template, kept so a rule rewrite can preserve its anchors.
         var rawRule: JSONValue?
     }
 
     var tasks: [String: Row] = [:]
     var areas: [String: ThingsArea] = [:]
     var tags: [String: ThingsTag] = [:]
-    /// Checklist items by their own id, with the parent task id (`ts`).
-    /// `status` and `stopDate` are the raw `ss` and `sp`, kept so Stop can carry them to the copy of the item.
     struct ChecklistRow: Sendable { var taskId: String?; var item: ThingsChecklistItem; var status = 0; var stopDate: Double? }
     var checklistItems: [String: ChecklistRow] = [:]
     var latestServerIndex = 0
-    /// Templates removed by a tombstone, with the `tir` day each had (see `ThingsSnapshot.removedTemplates`).
     var removedTemplates: [String: String] = [:]
 
     var snapshot: ThingsSnapshot {
@@ -31,7 +26,6 @@ struct ThingsDatabase: Sendable {
         }, areas: areas, tags: tags, removedTemplates: removedTemplates)
     }
 
-    /// Applies one history item. Returns the task ids it touched.
     @discardableResult
     mutating func apply(_ map: ThingsChangeMap) -> Set<String> {
         var touched = Set<String>()
@@ -41,7 +35,7 @@ struct ThingsDatabase: Sendable {
                     touched.insert(id)
                     if gone.hasRule, let day = gone.task.nextDay { removedTemplates[id] = day }
                 }
-                if let parent = checklistItems[id]?.taskId { touched.insert(parent) }   // a removed checklist item changes its to-do
+                if let parent = checklistItems[id]?.taskId { touched.insert(parent) }
                 areas.removeValue(forKey: id)
                 tags.removeValue(forKey: id)
                 checklistItems.removeValue(forKey: id)
@@ -49,7 +43,6 @@ struct ThingsDatabase: Sendable {
             }
             let p = change.p
             if change.e.hasPrefix("Task") {
-                // Create replaces; update merges.
                 let before = change.t == 0 ? nil : tasks[id]
                 var row = before ?? Row(task: ThingsTask(id: id, title: "", start: .anytime))
                 Self.mergeTask(&row, p)
@@ -64,10 +57,8 @@ struct ThingsDatabase: Sendable {
                 if let v = p["ix"] { row.item.index = v.double ?? 0 }
                 if let v = p["ts"] { row.taskId = v.array?.first?.string }
                 checklistItems[id] = row
-                // A checklist change is a change of its to-do: without this a checked item waits for the full reconcile.
                 if let parent = row.taskId {
                     touched.insert(parent)
-                    // The item's `md` is the checklist's time (a removal carries none, so it leaves the time alone).
                     if let md = p["md"]?.double, tasks[parent] != nil {
                         tasks[parent]!.task.fieldModified = (tasks[parent]!.task.fieldModified ?? [:])
                             .merging([SyncField.checklist.rawValue: Date(timeIntervalSince1970: md)]) { $1 }
@@ -125,12 +116,8 @@ struct ThingsDatabase: Sendable {
         row.task.isRepeating = row.hasRule || row.hasTemplates
     }
 
-    /// The synced fields a to-do's own history items can change (the checklist is stamped from its items).
     static let taskFields: [SyncField] = [.title, .notes, .due, .completion, .placement, .tags, .rule]
 
-    /// Records, per field, the `md` of the history item that last changed its value. `row` is the task after the item
-    /// was merged, `before` the task as it was (nil for a create, which stamps every field). A key an item repeats
-    /// with the value the task already had is not a change. An item without `md` counts as the last known `md`.
     static func stampFields(_ row: inout Row, before: Row?) {
         let after = row.task
         guard let before else {
@@ -140,7 +127,6 @@ struct ThingsDatabase: Sendable {
         }
         let old = before.task
         var map = after.fieldModified ?? [:]
-        // A task without times yet (its create was not in the history read): every field is as old as the task was.
         if let seed = old.modificationDate ?? old.creationDate {
             for field in taskFields where map[field.rawValue] == nil { map[field.rawValue] = seed }
         }
@@ -149,9 +135,8 @@ struct ThingsDatabase: Sendable {
                 switch field {
                 case .title: return old.title != after.title
                 case .notes: return old.notes != after.notes
-                // A template's due is its next day (`tir`) until Things has made an occurrence.
                 case .due: return old.due != after.due || old.nextDay != after.nextDay || old.reminderSeconds != after.reminderSeconds
-                    || old.deadline != after.deadline   // the due date of a list whose `dueMapsTo` is "deadline"
+                    || old.deadline != after.deadline
                 case .completion: return old.status != after.status || old.stopDate != after.stopDate
                 case .placement: return old.projectId != after.projectId || old.headingId != after.headingId || old.areaId != after.areaId
                 case .tags: return old.tagIds != after.tagIds
@@ -171,7 +156,6 @@ struct ThingsDatabase: Sendable {
         return existing
     }
 
-    /// Patches address UTF-16 code units, like the JS string the client was verified with.
     static func applyNotePatches(_ text: String, _ patches: [JSONValue]) -> String {
         var units = Array(text.utf16)
         for patch in patches {
@@ -186,7 +170,6 @@ struct ThingsDatabase: Sendable {
 }
 
 extension ThingsChange {
-    /// Decodes one history item (`{uuid: {t, e, p}}`). Entries that are not objects are skipped.
     static func parseMap(_ value: JSONValue) throws -> ThingsChangeMap {
         guard let object = value.object else { throw ThingsCloudError.decoding("history item is not an object") }
         var map: ThingsChangeMap = [:]

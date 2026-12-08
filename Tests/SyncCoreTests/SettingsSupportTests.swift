@@ -19,11 +19,10 @@ struct SettingsSupportTests {
 
     @Test func aDefaultMappingHasNoCustomPreferences() {
         #expect(!mapping().hasCustomPreferences)
-        // Controls that sit on the row itself, and values the engine ignores, do not light the indicator.
         #expect(!mapping { $0.paused = true; $0.syncSections = false }.hasCustomPreferences)
         #expect(!mapping { $0.alwaysTag = "  " }.hasCustomPreferences)
         #expect(!mapping { $0.eveningFromHour = 24 }.hasCustomPreferences)
-        #expect(!mapping { $0.sectionsAsProjects = true }.hasCustomPreferences)   // project mode ignores it
+        #expect(!mapping { $0.sectionsAsProjects = true }.hasCustomPreferences)
     }
 
     @Test func eachNonDefaultPreferenceCountsAsCustom() {
@@ -78,7 +77,7 @@ struct SettingsSupportTests {
         #expect(menu.titles == ["Errands", "work"])
         #expect(menu.missing == nil)
         #expect(TagMenu(known: ["Errands"], current: "Gone").missing == "Gone")
-        #expect(TagMenu(known: ["Errands"], current: "errands").missing == "errands")   // the flag tag matches exactly
+        #expect(TagMenu(known: ["Errands"], current: "errands").missing == "errands")
         #expect(TagMenu(known: ["Errands"], current: " ").missing == nil)
         #expect(TagMenu(known: ["Errands"], current: nil).missing == nil)
     }

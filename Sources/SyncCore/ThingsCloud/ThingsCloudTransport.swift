@@ -2,7 +2,6 @@ import Foundation
 
 typealias ThingsRequestHandler = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
-/// Headers, auth, and bounded 429 retry for Things Cloud requests.
 struct ThingsCloudTransport: Sendable {
     static let base = "https://cloud.culturedcode.com"
     static let schemaVersion = "301"
@@ -23,7 +22,6 @@ struct ThingsCloudTransport: Sendable {
         }
     }
 
-    /// JS `encodeURIComponent`: leaves `A-Za-z0-9 - _ . ! ~ * ' ( )` unescaped.
     static func encodeURIComponent(_ s: String, extraEscaped: Set<UInt8> = []) -> String {
         let keep = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()".utf8).subtracting(extraEscaped)
         var out = ""
@@ -33,7 +31,6 @@ struct ThingsCloudTransport: Sendable {
         return out
     }
 
-    /// `encodeURIComponent`, then also escape `!*'()` (the JS `encodePassword`).
     static func encodePassword(_ raw: String) -> String {
         encodeURIComponent(raw, extraEscaped: Set("!*'()".utf8))
     }
@@ -49,7 +46,6 @@ struct ThingsCloudTransport: Sendable {
         ]
     }
 
-    /// Sends a request and returns the body of a 2xx response; maps 401 and other failures to `ThingsCloudError`.
     func send(_ method: String, _ urlString: String, headers: [String: String] = [:], body: Data? = nil,
               acceptStatuses: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: urlString) else { throw ThingsCloudError.decoding("bad URL \(urlString)") }

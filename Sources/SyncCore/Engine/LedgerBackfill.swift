@@ -1,10 +1,5 @@
 import Foundation
 
-/// One-time inference of the ownership ledger for data created before the ledger existed (docs/SPEC.md,
-/// "Ownership ledger"). Pure: it reads the activity log, the current links and config, the Things snapshot,
-/// and the reminders, and returns an updated `LinkStore`. When the evidence is ambiguous it records nothing:
-/// a link keeps `copySide == nil` (treated as an original, never deleted) and a container stays unrecorded
-/// (never removed).
 public enum LedgerBackfill {
     public struct Result: Sendable {
         public var store: LinkStore
@@ -12,7 +7,6 @@ public enum LedgerBackfill {
         public var copiesInThings = 0
         public var copiesInReminders = 0
         public var completedCopies = 0
-        /// Links the log shows were paired by title (both items existed before the app).
         public var pairedOriginals = 0
         public var hasChanges: Bool { containersRecorded + copiesInThings + copiesInReminders > 0 }
         public var summary: String {
@@ -20,7 +14,6 @@ public enum LedgerBackfill {
         }
     }
 
-    /// How far a log entry's time may sit from the item's own creation time and still be the same event.
     static let tolerance: TimeInterval = 600
 
     private enum EventKind { case createdTodo, createdReminder, linked }
@@ -28,7 +21,6 @@ public enum LedgerBackfill {
     private struct ContainerEvent {
         var kind: OwnedThingsContainer.Kind
         var title: String
-        /// The list title (`for list`) or, for a section heading, the project title (`in`).
         var scope: String
         var inProject: Bool
         var date: Date
@@ -76,7 +68,6 @@ public enum LedgerBackfill {
         let reminderById = Dictionary(reminders.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let reminderByExternal = Dictionary(reminders.compactMap { r in r.externalId.map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
 
-        // Links and parked links are inferred together; `slot` says where to write back.
         enum Slot { case live(Int), parked(Int) }
         var groups: [String: [(slot: Slot, link: LinkRecord)]] = [:]
         for (i, l) in result.store.links.enumerated() where l.copySide == nil && !l.copiedCompleted {
@@ -89,8 +80,6 @@ public enum LedgerBackfill {
         func side(of kind: EventKind) -> Side? {
             switch kind { case .createdTodo: .things; case .createdReminder: .reminders; case .linked: nil }
         }
-        /// A Things to-do the app created appears right after its log entry; the to-do behind a created reminder
-        /// existed before it. An unknown creation date proves nothing against the log.
         func consistent(_ e: Event, _ link: LinkRecord) -> Bool {
             guard let created = snapshot.tasks[link.thingsId]?.creationDate else { return true }
             switch e.kind {
@@ -133,8 +122,6 @@ public enum LedgerBackfill {
         }
     }
 
-    /// The copy was completed before the app made it (so "include completed on first link" brought it over) when
-    /// its own completion time precedes the creation entry. Without a completion time this is false.
     private static func copyWasCompleted(_ link: LinkRecord, side: Side, at created: Date, snapshot: ThingsSnapshot,
                                          reminder: ReminderItem?) -> Bool {
         let stop: Date?
@@ -176,8 +163,6 @@ public enum LedgerBackfill {
                 }
             }
             guard let mapping else { continue }
-            // Same title can belong to a container the user made: keep what fits the log entry's time, then what the
-            // config references, then the only empty one; anything else is not recorded.
             var fits = candidates.filter { c in c.created.map { abs($0.timeIntervalSince(e.date)) <= tolerance } ?? true }
             fits.removeAll { known.contains($0.id) || recorded.contains($0.id) }
             var pick: String?
