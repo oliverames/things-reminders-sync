@@ -201,7 +201,7 @@ This project isn't affiliated with or endorsed by Cultured Code or Apple. Things
 
 ## Contributing
 
-Forks and pull requests are welcome. Before you teach the app a new Things Cloud field, record the exact shape the Things app writes for it and add it to the docs with the code. That rule is what keeps this app from crashing anyone's Things.
+Forks and pull requests are welcome. Before you teach the app a new Things Cloud field, record the exact shape the Things app writes for it and add it to the docs with the code.
 
 ## License
 

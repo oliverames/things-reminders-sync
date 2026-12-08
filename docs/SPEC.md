@@ -89,7 +89,7 @@ Capability Host authorized for Reminders; the app needs no Reminders permission 
 ## Things Cloud protocol
 
 Port from the working, live-verified JavaScript client:
-`~/Developer/Projects/things3-mcp-connector/src/things-client.js` (read it; do not modify it).
+`~/Developer/Projects/things3-mcp-connector/src/things-client.js`.
 Essentials:
 
 - Base `https://cloud.culturedcode.com`. Headers from `commonHeaders()` in the JS: `Authorization:
@@ -132,7 +132,7 @@ Essentials:
   the `t 2` tombstone, as the JavaScript client does. `deleteTag` is refused while an area carries the tag or a tag
   nests under it, because this client writes no `Area3` or `Tag4` update.
 
-### IDs and validation (this crashed Things on 2026-11-09; do not regress)
+### IDs and validation
 
 A Things id is a 16-byte UUID in Bitcoin-style base58 (alphabet
 `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`; each leading zero byte encodes as a
@@ -698,22 +698,10 @@ Cleanup, always limited to ledger entries and never to a container a mapping sti
   signed with the Developer ID identity and the hardened runtime, with no Reminders entitlement or usage
   description (RemCTL holds the permission), built by `scripts/build-app.sh`.
 
-## Module ownership
+## Tests
 
-| Path | Owner | Notes |
-|---|---|---|
-| `Sources/SyncCore/Model/SharedTypes.swift` | orchestrator | contracts; do not change without approval |
-| `Sources/SyncCore/ThingsCloud/` | Things agent | client, base58 ids, validation, database decode, change builders; implements `ThingsBackend` |
-| `Sources/SyncCore/Reminders/` | engine agent | `RemCTLReminders: RemindersBackend` |
-| `Sources/SyncCore/Engine/` | engine agent | `SyncEngine` (pure logic against the two protocols), link store, fingerprints |
-| `Sources/SyncCore/App/SyncCoordinator.swift` | engine agent | fill in bodies; public API is fixed |
-| `Sources/SyncCore/App/Keychain.swift`, `StateStore.swift` | engine agent | |
-| `Sources/ThingsRemindersSync/` | UI agent | SwiftUI app, menu, settings |
-| `scripts/build-app.sh`, `Resources/` | UI agent | bundle, Info.plist, signing, icon |
-| `Tests/SyncCoreTests/` | each agent its own files | `ThingsCloud*Tests.swift`, `Engine*Tests.swift` |
-
-Tests use Swift Testing (`import Testing`). Unit tests never touch the network, the real Keychain,
-or real Reminders. No test fixtures may contain anyone's real task data.
+Tests use Swift Testing (`import Testing`). Unit tests run without the network, the real Keychain,
+or real Reminders, and fixtures hold synthetic task data.
 
 ## Moving items (reference)
 

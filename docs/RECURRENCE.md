@@ -1,10 +1,10 @@
-# Recurrence formats (verified 2026-11-09)
+# Recurrence formats
 
 Every shape below was produced by the real apps, not inferred: the Things rules by Things 3.24.2 on
 macOS 27.3 (set through its Repeat sheet and read back from Things Cloud history), the Reminders
-rules by RemCTL 2.5.0 (`remctl add --recurrence ...`, read back with `remctl export --json`). Only
-write Things rules whose shape appears here. A malformed Things write can crash the Mac app's sync
-(see the 2026-11-09 base58 incident in things3-mcp-server's WORKLOG).
+rules by RemCTL 2.5.0 (`remctl add --recurrence ...`, read back with `remctl export --json`). The app
+writes only Things rules whose shape appears here, because a malformed Things write can crash the Mac
+app's sync.
 
 ## Things (`rr` on a hidden template to-do)
 
